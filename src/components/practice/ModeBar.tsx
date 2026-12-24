@@ -15,8 +15,6 @@ export function ModeBar({ mode, focusPatternId, focusOrigin, onModeChange }: Mod
         [
           { id: 'adaptive', label: 'adaptive' },
           { id: 'daily', label: 'daily' },
-          { id: 'placement', label: 'placement' },
-          { id: 'blitz', label: 'blitz' },
         ] as const
       ).map((m) => (
         <button

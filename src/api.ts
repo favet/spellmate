@@ -74,10 +74,6 @@ export const api = {
     focusPatternId?: string;
     focusOrigin?: string;
     excludeWordIds?: number[];
-    placementStep?: number;
-    placementTotal?: number;
-    blitzStep?: number;
-    blitzTotal?: number;
   }) =>
     apiFetch<{ prompts: PromptWordDTO[] }>('/api/session/next', {
       method: 'POST',
@@ -100,7 +96,6 @@ export const api = {
     backspaceCount?: number;
     keystrokeTimingsMs?: number[];
     isRetypeCorrection?: boolean;
-    placementFinished?: boolean;
   }) =>
     apiFetch<AttemptResultDTO>('/api/attempt', {
       method: 'POST',

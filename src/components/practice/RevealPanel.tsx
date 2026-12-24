@@ -180,7 +180,7 @@ export function RevealPanel({
         <p className="text-xs text-[#78b7d9]">{result.ukVariantNote}</p>
       )}
 
-      {result.isSoftTypo && !overrideUsed && mode !== 'blitz' && mode !== 'daily' && (
+      {result.isSoftTypo && !overrideUsed && mode !== 'daily' && (
         <div className="flex items-center justify-center gap-2 text-[11px] text-[#d9a441]">
           <span>typing slip?</span>
           <button

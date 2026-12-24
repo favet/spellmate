@@ -1,6 +1,6 @@
 export type AudioSource = 'wiktionary' | 'kokoro_ipa' | 'manual';
 export type InputDevice = 'keyboard' | 'touch';
-export type PracticeMode = 'adaptive' | 'placement' | 'blitz' | 'daily' | 'crucible' | 'list';
+export type PracticeMode = 'adaptive' | 'daily' | 'crucible' | 'list';
 
 export type ErrorType =
   | 'none'
@@ -73,10 +73,6 @@ export interface PromptWordDTO {
   audio: AudioAssetDTO;
   candidateCount: number;
   mode: PracticeMode;
-  placementStep?: number;
-  placementTotal?: number;
-  blitzStep?: number;
-  blitzTotal?: number;
   dailyStep?: number;
   dailyTotal?: number;
   dailyDate?: string;
@@ -137,7 +133,6 @@ export interface ProfileDTO {
   rating: number;
   rd: number;
   workingTier?: number;
-  placementCompleted: boolean;
   hasSyncCode: boolean;
   hasPassword: boolean;
   showOnLeaderboard: boolean;

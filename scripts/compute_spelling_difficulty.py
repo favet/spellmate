@@ -36,8 +36,8 @@ MULTI_PHONEMES = [
 # Strip tie bars (\u0361, \u035c), syllabic marks (\u0329), stress, dots, length, brackets, etc.
 # NOTE: \u0361 was previously missing, breaking ALL 2,606 t͡ʃ / d͡ʒ words (jokes, jurisdiction, general, etc.)!
 STRIP_IPA = re.compile(r"[/\[\]ˈˌ.ːˑ\s\-~#ʔʲʰʼ̯̩̃̈\u0361\u035c\u0329\u032f\u0303\u0308]")
-# Optional parenthesized IPA chunks: keep rhotic (ɹ)/(r) for US English, drop other optionals like (ə)/(j)/(t)/(k)
-PAREN_R = re.compile(r"\(([ɹr])\)")
+# Optional parenthesized IPA chunks: keep rhotic (ɹ)/(r) and written stops (t)/(k)/(d)/(b) for alignment, drop optional (ə)/(j)
+PAREN_KEEP = re.compile(r"\(([ɹrtkdb])\)")
 PAREN_OTHER = re.compile(r"\([^)]*\)")
 
 # Normalize equivalent US IPA symbols so counts don't fragment
@@ -66,8 +66,9 @@ MAX_P_LEN = 2  # allow 'x' -> /ks/, 'qu' -> /kw/, 'u' -> /ju/
 # Valid (1..2)-phoneme pairs for 2->1 alignments (keeps EM clean & fast)
 VALID_P2 = {
     ("k", "s"), ("g", "z"), ("k", "w"), ("j", "u"), ("j", "ʊ"),
-    ("t", "s"), ("k", "ʃ"), ("g", "ʒ"), ("w", "ʌ"), ("w", "ə"),
-    ("ə", "l"), ("ə", "n"), ("ə", "r"), ("ɪ", "n"), ("ɪ", "l"),
+    ("j", "ə"), ("j", "ɚ"), ("t", "s"), ("k", "ʃ"), ("g", "ʒ"),
+    ("w", "ʌ"), ("w", "ə"), ("ə", "l"), ("ə", "n"), ("ə", "r"),
+    ("ə", "m"), ("ɪ", "n"), ("ɪ", "l"),
 }
 
 # Known hard pattern weights (mirrors shared/patterns.ts)
@@ -89,8 +90,8 @@ def tokenize_ipa(ipa_raw: str | None) -> list[str]:
     if not ipa_raw:
         return []
     first = re.split(r"[,;]", ipa_raw)[0]
-    # Keep rhotic US (ɹ)/(r), drop optional (ə)/(j)/(t)/(k) before stripping punctuation
-    first = PAREN_R.sub(r"\1", first)
+    # Keep rhotic US (ɹ)/(r) and optional stops matching written letters, drop other optionals
+    first = PAREN_KEEP.sub(r"\1", first)
     first = PAREN_OTHER.sub("", first)
     s = STRIP_IPA.sub("", first)
     # Normalize Unicode g/r inside digraphs before MULTI_PHONEMES check
@@ -148,6 +149,11 @@ def is_phoneme_grapheme_compatible(p: str, g: str) -> bool:
         if not has_vowel:
             return True
         if g in ("ce", "ge", "se", "ze", "te", "fe", "ke", "de", "me", "ne", "le", "re", "ve", "pe", "be", "ti", "ci", "si", "gi", "qu", "gu", "cy", "gy", "sy", "che", "she", "the", "dge", "gne", "kne", "pne", "que", "tte", "lle", "sse", "nne", "mme", "rre", "cce", "phe"):
+            return True
+        # Semivowels /w/ and /j/ are frequently spelled 'u' (persuade, language, suite) or 'i' (onion, opinion)
+        if p == "w" and g == "u":
+            return True
+        if p == "j" and g in ("i", "y", "u"):
             return True
         return False
     return True
@@ -339,7 +345,7 @@ def score_word_surprisal(
                     # Blend local surprisal (is THIS spelling rare?) with phoneme entropy H(G|p) (is ANY spelling guessable?)
                     h_p = entropies.get(p, 1.0)
                     bits = 0.62 * surp + 0.38 * h_p
-                    if di == 2 and g not in ("x", "qu", "u", "eu", "ew"):
+                    if di == 2 and g not in ("x", "qu", "u", "eu", "ew", "m", "n", "l"):
                         bits += 1.4
                 nv = cur - bits
                 if nv > dp[i + di][j + dj]:

@@ -198,10 +198,6 @@ export function toPromptDTO(params: {
   audio: AudioRow;
   candidateCount: number;
   mode: PracticeMode;
-  placementStep?: number;
-  placementTotal?: number;
-  blitzStep?: number;
-  blitzTotal?: number;
   dailyStep?: number;
   dailyTotal?: number;
   dailyDate?: string;
@@ -241,10 +237,6 @@ export function toPromptDTO(params: {
     audio: audioDto,
     candidateCount: params.candidateCount,
     mode,
-    placementStep: params.placementStep,
-    placementTotal: params.placementTotal,
-    blitzStep: params.blitzStep,
-    blitzTotal: params.blitzTotal,
     dailyStep: params.dailyStep,
     dailyTotal: params.dailyTotal,
     dailyDate: params.dailyDate,
@@ -408,20 +400,6 @@ export function pickNextWord(opts: SelectionOptions): PickedWord | null {
     if (picked) return picked;
   }
 
-  // Mode: Placement — sample closest to current rating
-  if (opts.mode === 'placement') {
-    const rows = db
-      .prepare(
-        `SELECT w.* FROM words w
-         WHERE w.status = 'active' AND w.wordfreq_zipf >= 2.2 AND w.quality_score >= 0.55 AND ${baseExists}
-         ORDER BY ABS(${EFFECTIVE_RATING_SQL} - ?) ASC, RANDOM()
-         LIMIT 40`,
-      )
-      .all(opts.profileId, opts.userRating) as unknown as WordRow[];
-    const picked = tryWrap(rows, 'placement');
-    if (picked) return picked;
-  }
-
   // Mode: Weakness Crucible (specific pattern or origin)
   if (opts.mode === 'crucible') {
     if (opts.focusPatternId) {
@@ -475,7 +453,7 @@ export function pickNextWord(opts: SelectionOptions): PickedWord | null {
 
   // 1) ~20% Spaced Consolidation (FSRS) — capped at 2 per 10 words + 12h cooldown.
   // Prioritizes graduated Review cards (state=2) and genuinely lapsed cards before Learning pileups.
-  if (opts.mode !== 'blitz' && roll < 0.20 && ctx.recentReviewCount < 2) {
+  if (roll < 0.20 && ctx.recentReviewCount < 2) {
     const cooldownCutoff = now - REVIEW_COOLDOWN_MS;
     const dueRows = db
       .prepare(

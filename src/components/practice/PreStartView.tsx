@@ -12,15 +12,12 @@ interface PreStartViewProps {
 }
 
 export function PreStartView({
-  profile,
   mode,
   focusPatternId,
   focusOrigin,
   onModeChange,
   onStart,
 }: PreStartViewProps) {
-  const needsPlacement = !profile.placementCompleted && profile.totalAttempts < 5;
-
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center px-5 pt-10 pb-16">
       <ModeBar
@@ -43,26 +40,8 @@ export function PreStartView({
           onClick={() => onStart()}
           className="mt-6 text-sm text-[#9ba0ad] transition hover:text-[#e2b714]"
         >
-          {mode === 'placement'
-            ? 'start placement (12)'
-            : mode === 'blitz'
-              ? 'start blitz (20)'
-              : mode === 'daily'
-                ? 'start daily (10)'
-                : 'start'}
+          {mode === 'daily' ? 'start daily (10)' : 'start'}
         </button>
-
-        {needsPlacement && mode !== 'placement' && (
-          <button
-            onClick={() => {
-              onStart('placement');
-              onModeChange('placement');
-            }}
-            className="mt-3 text-xs text-[#6e7380] underline decoration-[#2c303a] underline-offset-4 transition hover:text-[#e2b714]"
-          >
-            calibrate level (12 words)
-          </button>
-        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[11px] text-[#464a55]">

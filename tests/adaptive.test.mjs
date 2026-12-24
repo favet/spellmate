@@ -140,7 +140,7 @@ test('selector respects effective live rating once emp_distinct_users >= thresho
     userRd: 80,
     userVolatility: 0.06,
     includeSynth: true,
-    mode: 'placement',
+    mode: 'adaptive',
     excludeWordIds: otherIds,
   });
   assert.equal(picked?.word.id, liveId);

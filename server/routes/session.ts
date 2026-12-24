@@ -46,10 +46,6 @@ sessionRoutes.post('/api/session/next', async (c) => {
     focusOrigin?: string;
     excludeWordIds?: number[];
     listName?: string;
-    placementStep?: number;
-    placementTotal?: number;
-    blitzStep?: number;
-    blitzTotal?: number;
   };
 
   const mode: PracticeMode = body.mode || 'adaptive';
@@ -111,10 +107,6 @@ sessionRoutes.post('/api/session/next', async (c) => {
         audio: picked.audio,
         candidateCount: picked.candidateCount,
         mode,
-        placementStep: body.placementStep !== undefined ? body.placementStep + i : undefined,
-        placementTotal: body.placementTotal,
-        blitzStep: body.blitzStep !== undefined ? body.blitzStep + i : undefined,
-        blitzTotal: body.blitzTotal,
         selectionReason: picked.selectionReason,
       }),
     );
@@ -164,7 +156,6 @@ sessionRoutes.post('/api/attempt', async (c) => {
     backspaceCount?: number;
     keystrokeTimingsMs?: number[];
     isRetypeCorrection?: boolean;
-    placementFinished?: boolean;
   };
 
   const word = db.prepare(`SELECT * FROM words WHERE id = ?`).get(Number(body.wordId)) as WordRow | undefined;
@@ -304,7 +295,6 @@ sessionRoutes.post('/api/attempt', async (c) => {
       db.prepare(
         `UPDATE profiles SET rating = ?, rd = ?, volatility = ?,
          current_streak = ?, best_streak = ?,
-         placement_completed = CASE WHEN ? = 1 THEN 1 ELSE placement_completed END,
          last_seen_at = ?, last_attempt_at = ? WHERE id = ?`,
       ).run(
         uNext.rating,
@@ -312,7 +302,6 @@ sessionRoutes.post('/api/attempt', async (c) => {
         uNext.volatility,
         nextCurStreak,
         nextBestStreak,
-        body.placementFinished ? 1 : 0,
         nowMs,
         nowMs,
         profile.id,
@@ -474,7 +463,7 @@ sessionRoutes.post('/api/attempt', async (c) => {
   return c.json(result);
 });
 
-// One-click "that was a keyboard slip, not a spelling mistake" override (disabled in Blitz/Daily).
+// One-click "that was a keyboard slip, not a spelling mistake" override (disabled in Daily).
 // Excludes attempt from materialized stats and reverts Glicko-2, streak, and FSRS card when safe.
 sessionRoutes.post('/api/attempt/:id/override-typo', (c) => {
   const profile = resolveProfile(c);
@@ -514,8 +503,8 @@ sessionRoutes.post('/api/attempt/:id/override-typo', (c) => {
     | undefined;
 
   if (!row) return c.json({ error: 'Attempt not found' }, 404);
-  if (row.mode === 'blitz' || row.mode === 'daily') {
-    return c.json({ error: 'Typo overrides are disabled in Blitz and Daily modes.' }, 403);
+  if (row.mode === 'daily') {
+    return c.json({ error: 'Typo overrides are disabled in Daily mode.' }, 403);
   }
   if (row.is_typo_override === 1) {
     const res: OverrideTypoResultDTO = {

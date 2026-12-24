@@ -156,7 +156,6 @@ export function toProfileDTO(row: ProfileRow): ProfileDTO {
     rating: Math.round(row.rating),
     rd: Math.round(row.rd),
     workingTier,
-    placementCompleted: row.placement_completed === 1,
     hasSyncCode: Boolean(row.sync_code_hash),
     hasPassword: Boolean(row.pass_hash),
     showOnLeaderboard: row.show_on_leaderboard !== 0,

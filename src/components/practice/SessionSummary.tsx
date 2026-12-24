@@ -67,11 +67,7 @@ export function SessionSummary({
 
       <div className="animate-in flex flex-1 flex-col items-center justify-center py-12">
         <div className="text-[11px] uppercase tracking-widest text-[#6e7380]">
-          {mode === 'placement'
-            ? 'placement complete'
-            : mode === 'daily'
-              ? 'daily 10 complete'
-              : 'blitz complete'}
+          {mode === 'daily' ? 'daily 10 complete' : 'session complete'}
         </div>
 
         <div className="tabular-nums mt-8 grid grid-cols-2 gap-x-10 gap-y-6 text-center sm:grid-cols-4">

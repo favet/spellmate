@@ -11,8 +11,6 @@ import type {
   PromptWordDTO,
 } from '../../shared/types';
 
-export const PLACEMENT_TOTAL = 12;
-export const BLITZ_TOTAL = 20;
 export const DAILY_TOTAL = 10;
 const SLOTS_KEY = 'spellmate:showSlots';
 
@@ -26,8 +24,6 @@ interface UsePracticeSessionParams {
 }
 
 export function getTargetCountForMode(mode: PracticeMode): number | null {
-  if (mode === 'placement') return PLACEMENT_TOTAL;
-  if (mode === 'blitz') return BLITZ_TOTAL;
   if (mode === 'daily') return DAILY_TOTAL;
   return null;
 }
@@ -440,7 +436,6 @@ export function usePracticeSession({
         firstKey !== null && !gaveUp ? Math.max(0, Math.round(now - firstKey)) : null;
 
       const nextStep = sessionStep + 1;
-      const placementFinished = mode === 'placement' && nextStep >= PLACEMENT_TOTAL;
 
       setSubmitting(true);
       setErrorMsg(null);
@@ -459,7 +454,6 @@ export function usePracticeSession({
           activeTypingMs,
           backspaceCount: backspacesRef.current,
           keystrokeTimingsMs: keyTimingsRef.current,
-          placementFinished,
         });
 
         setResult(res);
@@ -495,7 +489,6 @@ export function usePracticeSession({
           ...profile,
           rating: res.newUserRating,
           rd: res.newUserRd,
-          placementCompleted: profile.placementCompleted || placementFinished,
           totalAttempts: profile.totalAttempts + 1,
         });
 

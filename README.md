@@ -15,7 +15,7 @@
 - **Strict `en-US` audio pipeline** — Primary studio voice powered by **IPA/Misaki-locked Kokoro-82M** (synthesized from verified dictionary IPA, never blind raw-text TTS), paired with normalized CC-BY-SA human recordings from Wiktionary / Wikimedia Commons. Supports pitch-preserved `0.8×` / `1×` / `1.2×` replay and quorum-based clip flagging (`F2`).
 - **Adaptive scheduling & rating** — Pure TypeScript **Glicko-2** ratings for both learners and words (with inactivity RD decay, cold-attempt gating, and `emp_distinct_users` protection against small-sample word drift) combined with **`ts-fsrs`** spaced repetition and contrastive pattern interleaving.
 - **Span-level orthographic diagnostics** — IPA-guarded grapheme pattern tagging (`shared/patterns.ts`), `surface_origin` vs. `root_chain` etymology, accepted US/UK spelling variants with preferred `en-US` callouts, diff highlighting with transposition detection, QWERTY soft-typo tagging, per-character hesitation tracking, and retype-on-miss.
-- **Multiple practice modes** — `adaptive` (default `count: 1` with prefetch-on-reveal), `placement` (12-word calibration), `daily` (shared UTC Daily 10 + leaderboard), `blitz` (20-word sprint), `crucible` (targeted pattern/origin drills), and custom word lists.
+- **Multiple practice modes** — `adaptive` (default `count: 1` with prefetch-on-reveal), `daily` (shared UTC Daily 10 + leaderboard), `crucible` (targeted pattern/origin drills), and custom word lists.
 - **Frictionless identity & cross-device play** — Separate `keyboard` and `touch` pace baselines, `autocorrect="off"` / `spellcheck="false"`, anonymous cookie profiles, Sync Code linking, and optional handle + passphrase accounts for leaderboards.
 
 ---
