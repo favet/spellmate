@@ -76,6 +76,10 @@ export interface PromptWordDTO {
   dailyStep?: number;
   dailyTotal?: number;
   dailyDate?: string;
+  dailyNumber?: number;
+  dailyBand?: 1 | 2 | 3 | 4 | 5;
+  dailyBandLabel?: string;
+  dailyPoints?: number;
   selectionReason?: string;
   hintAvailable: {
     definition: boolean;
@@ -159,17 +163,33 @@ export interface DailyLeaderboardEntryDTO {
   rank: number;
   handle: string;
   isMe: boolean;
+  score: number;
+  maxScore: number;
   correct: number;
   total: number;
   elapsedMs: number;
   ratingAfter: number;
 }
 
+export interface MyDailySummaryDTO {
+  dailyDate: string;
+  dailyNumber: number;
+  score: number;
+  maxScore: number;
+  correct: number;
+  total: number;
+  elapsedMs: number;
+  results: Array<boolean | null>;
+  rank: number | null;
+}
+
 export interface LeaderboardDTO {
   dailyDate: string;
+  dailyNumber: number;
   overall: LeaderboardEntryDTO[];
   daily: DailyLeaderboardEntryDTO[];
   myDailyCompleted: boolean;
+  myDaily: MyDailySummaryDTO | null;
 }
 
 export interface PatternStatDTO {
@@ -215,9 +235,14 @@ export interface OverrideTypoResultDTO {
 export interface DailyCompleteResultDTO {
   ok: boolean;
   dailyDate: string;
+  dailyNumber: number;
+  score: number;
+  maxScore: number;
   correct: number;
   total: number;
   elapsedMs: number;
+  results: Array<boolean | null>;
+  rank: number | null;
   alreadyRecorded: boolean;
 }
 

@@ -85,6 +85,9 @@ export function PracticeView({
         mode={mode}
         focusPatternId={focusPatternId}
         focusOrigin={focusOrigin}
+        dailyDate={s.dailyDate}
+        dailyNumber={s.dailyNumber}
+        myDaily={s.myDailyStatus}
         onModeChange={onModeChange}
         onStart={s.startSession}
       />
@@ -99,6 +102,11 @@ export function PracticeView({
         focusPatternId={focusPatternId}
         focusOrigin={focusOrigin}
         dailyDate={s.dailyDate}
+        dailyNumber={s.dailyNumber}
+        dailyScore={s.dailyScore}
+        dailyResults={s.dailyResults}
+        dailyRank={s.dailyRank}
+        dailyAlreadyRecorded={s.dailyAlreadyRecorded}
         bestStreak={s.bestStreak}
         sessionStats={s.sessionStats}
         sessionLog={s.sessionLog}
@@ -168,6 +176,9 @@ export function PracticeView({
         sessionStep={s.sessionStep}
         streak={s.streak}
         sessionAcc={sessionAcc}
+        dailyScore={s.dailyScore}
+        dailyResults={s.dailyResults}
+        liveElapsedMs={s.liveElapsedMs}
         showSlots={s.showSlots}
         isCurrentFlagged={isCurrentFlagged}
         flagMenuOpen={s.flagMenuOpen}

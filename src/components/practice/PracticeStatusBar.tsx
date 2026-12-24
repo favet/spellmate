@@ -1,4 +1,6 @@
 import { Flag } from 'lucide-react';
+import { DAILY_BANDS } from '../../../shared/daily';
+import { formatDurationSec } from './types';
 import type { AttemptResultDTO, PracticeMode, ProfileDTO, PromptWordDTO } from '../../../shared/types';
 
 interface PracticeStatusBarProps {
@@ -10,6 +12,9 @@ interface PracticeStatusBarProps {
   sessionStep: number;
   streak: number;
   sessionAcc: number | null;
+  dailyScore: number;
+  dailyResults: Array<boolean | null>;
+  liveElapsedMs: number;
   showSlots: boolean;
   isCurrentFlagged: boolean;
   flagMenuOpen: boolean;
@@ -28,6 +33,9 @@ export function PracticeStatusBar({
   sessionStep,
   streak,
   sessionAcc,
+  dailyScore,
+  dailyResults,
+  liveElapsedMs,
   showSlots,
   isCurrentFlagged,
   flagMenuOpen,
@@ -36,22 +44,33 @@ export function PracticeStatusBar({
   onToggleFlagMenu,
   onFlagReason,
 }: PracticeStatusBarProps) {
-  const progressPct =
-    targetCount !== null ? Math.min(100, Math.round((sessionStep / targetCount) * 100)) : null;
+  const activeDailyIdx = result ? Math.max(0, sessionStep - 1) : sessionStep;
 
   return (
     <>
       <div className="mt-7 flex w-full items-center justify-between gap-3 text-[11px] text-[#6e7380]">
         <div className="tabular-nums flex items-center gap-3.5">
-          {targetCount !== null && (
-            <span className="text-[#d8dadf]">
-              {Math.min(sessionStep + (result ? 0 : 1), targetCount)}/{targetCount}
-            </span>
-          )}
-          {streak >= 2 && <span className="text-[#e2b714]">{streak}×</span>}
-          {sessionAcc !== null && <span>{sessionAcc}%</span>}
-          {mode === 'adaptive' && current?.selectionReason && (
-            <span className="font-mono text-[10px] text-[#4e5360]">{current.selectionReason}</span>
+          {mode === 'daily' && current ? (
+            <>
+              <span className="text-[#e2b714]">{dailyScore.toLocaleString()}</span>
+              <span className="font-mono text-[10px] text-[#9ba0ad]">
+                {current.dailyBandLabel} · +{current.dailyPoints}
+              </span>
+              <span className="text-[#585d6b]">{formatDurationSec(liveElapsedMs)}</span>
+            </>
+          ) : (
+            <>
+              {targetCount !== null && (
+                <span className="text-[#d8dadf]">
+                  {Math.min(sessionStep + (result ? 0 : 1), targetCount)}/{targetCount}
+                </span>
+              )}
+              {streak >= 2 && <span className="text-[#e2b714]">{streak}×</span>}
+              {sessionAcc !== null && <span>{sessionAcc}%</span>}
+              {mode === 'adaptive' && current?.selectionReason && (
+                <span className="font-mono text-[10px] text-[#4e5360]">{current.selectionReason}</span>
+              )}
+            </>
           )}
         </div>
 
@@ -87,7 +106,7 @@ export function PracticeStatusBar({
                 type="button"
                 disabled={isCurrentFlagged}
                 onClick={onToggleFlagMenu}
-                title="flag bad audio (F2)"
+                title="flag bad audio — skips & excludes word (F2)"
                 className={`flex items-center gap-1 transition ${
                   isCurrentFlagged ? 'text-[#d96b6b]' : 'hover:text-[#d96b6b]'
                 }`}
@@ -118,12 +137,38 @@ export function PracticeStatusBar({
         )}
       </div>
 
-      {progressPct !== null && (
-        <div className="mt-2 h-px w-full bg-[#252830]">
-          <div
-            className="h-full bg-[#e2b714] transition-all duration-300"
-            style={{ width: `${progressPct}%` }}
-          />
+      {/* 15-word escalating ramp strip for Daily */}
+      {mode === 'daily' && (
+        <div className="mt-3 flex w-full items-center justify-center gap-2">
+          {DAILY_BANDS.map((b, bi) => {
+            const start = bi * 3;
+            return (
+              <div key={b.band} className="flex flex-1 gap-1">
+                {Array.from({ length: b.count }).map((_, i) => {
+                  const idx = start + i;
+                  const state = dailyResults[idx];
+                  const isCurrent = idx === activeDailyIdx && dailyResults.length <= idx;
+                  const color =
+                    state === true
+                      ? 'bg-[#68c29e]'
+                      : state === false
+                        ? 'bg-[#d96b6b]'
+                        : state === null
+                          ? 'bg-[#464a55]'
+                          : isCurrent
+                            ? 'bg-[#e2b714]'
+                            : 'bg-[#252830]';
+                  return (
+                    <span
+                      key={idx}
+                      title={`${b.label} (+${b.points})`}
+                      className={`h-[3px] flex-1 rounded-[1px] transition-colors ${color}`}
+                    />
+                  );
+                })}
+              </div>
+            );
+          })}
         </div>
       )}
     </>

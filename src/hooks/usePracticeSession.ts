@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { normalizeAttempt } from '../../shared/diff';
+import { DAILY_MAX_SCORE, DAILY_TOTAL, getDailyPointsForIndex } from '../../shared/daily';
 import { useAudioQueue } from './useAudioQueue';
 import type { SessionLogItem } from '../components/practice/types';
 import type {
   AttemptResultDTO,
   InputDevice,
+  MyDailySummaryDTO,
   PracticeMode,
   ProfileDTO,
   PromptWordDTO,
 } from '../../shared/types';
 
-export const DAILY_TOTAL = 10;
+export { DAILY_TOTAL };
 const SLOTS_KEY = 'spellmate:showSlots';
 
 interface UsePracticeSessionParams {
@@ -71,6 +73,15 @@ export function usePracticeSession({
   const [replays, setReplays] = useState(0);
   const [flagNotice, setFlagNotice] = useState<string | null>(null);
   const [dailyDate, setDailyDate] = useState<string | undefined>(undefined);
+  const [dailyNumber, setDailyNumber] = useState<number | undefined>(undefined);
+  const [dailyScore, setDailyScore] = useState(0);
+  const [dailyResults, setDailyResults] = useState<Array<boolean | null>>([]);
+  const [dailyRank, setDailyRank] = useState<number | null>(null);
+  const [dailyAlreadyRecorded, setDailyAlreadyRecorded] = useState(false);
+  const [myDailyStatus, setMyDailyStatus] = useState<MyDailySummaryDTO | null>(null);
+  const [liveElapsedMs, setLiveElapsedMs] = useState(0);
+  const [wordElapsedBaseMs, setWordElapsedBaseMs] = useState(0);
+  const promptShownAtRef = useRef<number | null>(null);
 
   const [sessionStep, setSessionStep] = useState(0);
   const [streak, setStreak] = useState(0);
@@ -103,6 +114,38 @@ export function usePracticeSession({
       inputDeviceRef.current = 'touch';
     }
   }, []);
+
+  useEffect(() => {
+    if (mode !== 'daily' || started) return;
+    let alive = true;
+    api
+      .getDailyStatus()
+      .then((res) => {
+        if (!alive) return;
+        setDailyDate(res.dailyDate);
+        setDailyNumber(res.dailyNumber);
+        setMyDailyStatus(res.myDaily);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [mode, started]);
+
+  // Subtle live stopwatch for Daily mode (counts recall + typing, freezes on reveal).
+  useEffect(() => {
+    if (!started || summaryOpen || mode !== 'daily' || !current || result) {
+      return;
+    }
+    promptShownAtRef.current = performance.now();
+    const id = window.setInterval(() => {
+      const start = promptShownAtRef.current;
+      if (start !== null) {
+        setLiveElapsedMs(wordElapsedBaseMs + Math.max(0, Math.round(performance.now() - start)));
+      }
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [current, mode, result, started, summaryOpen, wordElapsedBaseMs]);
 
   const stopRef = useRef(audio.stop);
   stopRef.current = audio.stop;
@@ -195,6 +238,13 @@ export function usePracticeSession({
       setStreak(0);
       setBestStreak(0);
       setDailyDate(undefined);
+      setDailyScore(0);
+      setDailyResults([]);
+      setDailyRank(null);
+      setDailyAlreadyRecorded(false);
+      setLiveElapsedMs(0);
+      setWordElapsedBaseMs(0);
+      promptShownAtRef.current = null;
       setSessionStats({
         correct: 0,
         total: 0,
@@ -222,7 +272,10 @@ export function usePracticeSession({
         } else {
           setEmptyCorpus(false);
           setQueue(res.prompts);
-          if (activeMode === 'daily') setDailyDate(res.prompts[0].dailyDate);
+          if (activeMode === 'daily') {
+            setDailyDate(res.prompts[0].dailyDate);
+            setDailyNumber(res.prompts[0].dailyNumber);
+          }
           for (const p of res.prompts) audio.preload(p.audio.url);
           audio.play(res.prompts[0].audio.url, true, playbackRate);
           setTimeout(() => inputRef.current?.focus(), 40);
@@ -244,21 +297,30 @@ export function usePracticeSession({
     }
   }, [modeKey, started, startSession]);
 
-  const advanceNext = useCallback(async () => {
+  const advanceNext = useCallback(async (stepOverride?: number) => {
+    const activeStep = stepOverride ?? sessionStep;
     const totalTarget = getTargetCountForMode(mode);
-    if (totalTarget !== null && sessionStep >= totalTarget) {
+    if (totalTarget !== null && activeStep >= totalTarget) {
       setSummaryOpen(true);
       audio.stop();
       if (mode === 'daily') {
         const res = await api.completeDaily().catch(() => null);
         if (res) {
           setDailyDate(res.dailyDate);
-          setSessionStats((s) => ({
-            ...s,
-            correct: res.correct,
-            total: res.total,
-            elapsedMsSum: res.elapsedMs,
-          }));
+          setDailyNumber(res.dailyNumber);
+          setDailyRank(res.rank);
+          setDailyAlreadyRecorded(res.alreadyRecorded);
+          // Only overwrite stats with locked score on FIRST completion (never silently erase a practice replay!)
+          if (!res.alreadyRecorded) {
+            setDailyScore(res.score);
+            setDailyResults(res.results);
+            setSessionStats((s) => ({
+              ...s,
+              correct: res.correct,
+              total: res.total,
+              elapsedMsSum: res.elapsedMs,
+            }));
+          }
         }
       }
       const updated = await api.getProfile().catch(() => null);
@@ -357,17 +419,51 @@ export function usePracticeSession({
       try {
         const res = await api.flagAudio(aid, reason);
         setFlaggedAudioIds((prev) => new Set(prev).add(aid));
-        setSessionLog((log) =>
-          log.map((item) => (item.audioId === aid ? { ...item, flagged: true } : item)),
-        );
+        if (res.profile) onProfileChange(res.profile);
+
+        // Exclude flagged word from session/daily tallies (pure state updates outside setter!)
+        const hitIdx = sessionLog.findIndex((item) => item.audioId === aid);
+        const hit = hitIdx >= 0 ? sessionLog[hitIdx] : undefined;
+        if (hit && !hit.flagged) {
+          setSessionStats((s) => ({
+            ...s,
+            correct: Math.max(0, s.correct - (hit.isCorrect ? 1 : 0)),
+            total: Math.max(0, s.total - 1),
+          }));
+          if (mode === 'daily') {
+            const pts = hit.dailyPoints ?? getDailyPointsForIndex(hitIdx);
+            setDailyResults((prev) => prev.map((v, i) => (i === hitIdx ? null : v)));
+            if (hit.isCorrect) setDailyScore((sc) => Math.max(0, sc - pts));
+          }
+          setSessionLog((log) =>
+            log.map((item) => (item.audioId === aid ? { ...item, flagged: true } : item)),
+          );
+        }
+
         if (isCurrentWord && current && aid === current.audio.id) {
+          // If the user already submitted this word (e.g. stuck in retype-on-miss or reveal),
+          // NEVER force them to retype a word whose audio was broken — cancel retype and skip ahead!
+          if (result) {
+            setRetypeMode(false);
+            setRetypeError(false);
+            await advanceNext();
+            return;
+          }
           if (res.nextClip) {
             const updated = { ...current, audio: res.nextClip, candidateCount: res.remainingCount };
             setQueue((q) => [updated, ...q.slice(1)]);
             setFlagNotice(`flagged (${reason.replace(/_/g, ' ')}) — rotated clip`);
-            if (!result) audio.play(res.nextClip.url, false, playbackRate);
+            audio.play(res.nextClip.url, false, playbackRate);
           } else {
-            setFlagNotice(`flagged (${reason.replace(/_/g, ' ')}) — muted for you`);
+            // No backup clip available: skip the word completely without counting it.
+            setFlagNotice(`flagged (${reason.replace(/_/g, ' ')}) — skipped`);
+            const nextStep = sessionStep + 1;
+            if (mode === 'daily') {
+              setDailyResults((prev) => [...prev, null]);
+              setSessionStep(nextStep);
+            }
+            await advanceNext(mode === 'daily' ? nextStep : undefined);
+            return;
           }
           inputRef.current?.focus();
         }
@@ -375,7 +471,7 @@ export function usePracticeSession({
         if (isCurrentWord) setFlagNotice('flag failed');
       }
     },
-    [audio, current, inputRef, playbackRate, result],
+    [advanceNext, audio, current, inputRef, mode, onProfileChange, playbackRate, result, sessionLog, sessionStep],
   );
 
   const handleOverrideTypo = useCallback(async () => {
@@ -467,11 +563,21 @@ export function usePracticeSession({
           setShakeTick((t) => t + 1);
         }
 
+        const wordTimeMs = (recallLatencyMs ?? 0) + (activeTypingMs ?? 0);
+        setWordElapsedBaseMs((b) => b + wordTimeMs);
+        setLiveElapsedMs((b) => Math.max(b, wordElapsedBaseMs + wordTimeMs));
+
+        if (mode === 'daily') {
+          const pts = current.dailyPoints ?? getDailyPointsForIndex(sessionStep);
+          setDailyResults((prev) => [...prev, res.isCorrect]);
+          if (res.isCorrect) setDailyScore((sc) => sc + pts);
+        }
+
         setSessionStats((s) => ({
           ...s,
           correct: s.correct + (res.isCorrect ? 1 : 0),
           total: s.total + 1,
-          elapsedMsSum: s.elapsedMsSum + (recallLatencyMs ?? 0) + (activeTypingMs ?? 0),
+          elapsedMsSum: s.elapsedMsSum + wordTimeMs,
         }));
         setSessionLog((log) => [
           ...log,
@@ -483,6 +589,10 @@ export function usePracticeSession({
             headword: res.reveal.headword,
             isCorrect: res.isCorrect,
             flagged: flaggedAudioIds.has(current.audio.id),
+            dailyBand: current.dailyBand,
+            dailyBandLabel: current.dailyBandLabel,
+            dailyPoints: current.dailyPoints ?? (mode === 'daily' ? getDailyPointsForIndex(sessionStep) : undefined),
+            matchedCommonTypo: res.matchedCommonTypo,
           },
         ]);
         onProfileChange({
@@ -526,6 +636,7 @@ export function usePracticeSession({
       streak,
       submitting,
       typed,
+      wordElapsedBaseMs,
     ],
   );
 
@@ -593,6 +704,14 @@ export function usePracticeSession({
     replays,
     flagNotice,
     dailyDate,
+    dailyNumber,
+    dailyScore,
+    dailyMaxScore: DAILY_MAX_SCORE,
+    dailyResults,
+    dailyRank,
+    dailyAlreadyRecorded,
+    myDailyStatus,
+    liveElapsedMs,
     sessionStep,
     streak,
     bestStreak,

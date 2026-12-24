@@ -8,6 +8,10 @@ export interface SessionLogItem {
   headword: string;
   isCorrect: boolean;
   flagged: boolean;
+  dailyBand?: 1 | 2 | 3 | 4 | 5;
+  dailyBandLabel?: string;
+  dailyPoints?: number;
+  matchedCommonTypo?: boolean;
 }
 
 export function formatDurationSec(ms: number): string {

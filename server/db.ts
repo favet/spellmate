@@ -210,6 +210,8 @@ function migrate(db: DatabaseSync): void {
       profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
       correct INTEGER NOT NULL,
       total INTEGER NOT NULL,
+      score INTEGER NOT NULL DEFAULT 0,
+      results_json TEXT NOT NULL DEFAULT '[]',
       elapsed_ms INTEGER NOT NULL,
       rating_after REAL NOT NULL,
       completed_at INTEGER NOT NULL,
@@ -311,6 +313,16 @@ function migrate(db: DatabaseSync): void {
     if (!wCols.has(col)) {
       db.exec(`ALTER TABLE words ADD COLUMN ${col} ${type};`);
     }
+  }
+
+  const dCols = new Set(
+    (db.prepare(`PRAGMA table_info(daily_scores)`).all() as Array<{ name: string }>).map((c) => c.name),
+  );
+  if (!dCols.has('score')) {
+    db.exec(`ALTER TABLE daily_scores ADD COLUMN score INTEGER NOT NULL DEFAULT 0;`);
+  }
+  if (!dCols.has('results_json')) {
+    db.exec(`ALTER TABLE daily_scores ADD COLUMN results_json TEXT NOT NULL DEFAULT '[]';`);
   }
 
   if (!wCols.has('has_audio')) {

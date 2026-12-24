@@ -4,6 +4,8 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { AUDIO_DIR, getDb, safeJsonParse } from '../db.js';
 import { getAudioCandidates } from '../selector.js';
+import { ensureProfile, toProfileDTO } from '../profiles.js';
+import { excludeAttempt } from './session.js';
 import { resolveProfile } from '../http.js';
 
 const FLAG_QUARANTINE_THRESHOLD = 3;
@@ -36,6 +38,25 @@ audioRoutes.post('/api/audio/:id/flag', async (c) => {
     db.prepare(`UPDATE audio_assets SET flag_votes = ?, status = ? WHERE id = ?`).run(newVotes, status, assetId);
   }
 
+  // Exclude any graded attempts by this user that were scored using the flagged audio clip.
+  const affectedAttempts = db
+    .prepare(
+      `SELECT id FROM attempts
+       WHERE profile_id = ? AND audio_asset_id = ? AND is_retype_correction = 0 AND is_typo_override = 0
+       ORDER BY id DESC`,
+    )
+    .all(profile.id, assetId) as Array<{ id: number }>;
+
+  let excludedAttempts = 0;
+  let revertedRating = false;
+  for (const att of affectedAttempts) {
+    const out = excludeAttempt(profile.id, att.id, { allowDaily: true });
+    if (out.ok && !out.alreadyExcluded) {
+      excludedAttempts += 1;
+      if (out.revertedRating) revertedRating = true;
+    }
+  }
+
   const prefs = safeJsonParse<{ includeSynth?: boolean }>(profile.prefs_json, {});
   const remaining = getAudioCandidates(profile.id, asset.word_id, prefs.includeSynth !== false);
   const nextClip = remaining[0]
@@ -50,7 +71,14 @@ audioRoutes.post('/api/audio/:id/flag', async (c) => {
       }
     : null;
 
-  return c.json({ ok: true, nextClip, remainingCount: remaining.length });
+  return c.json({
+    ok: true,
+    nextClip,
+    remainingCount: remaining.length,
+    excludedAttempts,
+    revertedRating,
+    profile: toProfileDTO(ensureProfile(profile.id)),
+  });
 });
 
 // Streamed immutable audio serving with ETag/304, HTTP Range support (Safari/iOS), and strict traversal guard

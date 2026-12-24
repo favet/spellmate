@@ -6,12 +6,13 @@ import {
   MIN_USERS_FOR_LIVE_WORD_RATING,
   targetOpponentRatingForPassProb,
 } from '../shared/rating.js';
+import { DAILY_BANDS, DAILY_TOTAL } from '../shared/daily.js';
 import { CONFUSABLE_PATTERN_GROUPS } from '../shared/patterns.js';
 import { maskWordInText } from '../shared/mask.js';
 import { computePatternStats } from './stats.js';
 import type { AudioAssetDTO, OriginFamily, PracticeMode, PromptWordDTO } from '../shared/types.js';
 
-export const DAILY_TOTAL = 10;
+export { DAILY_TOTAL };
 const REVIEW_COOLDOWN_MS = 12 * 3600_000;
 const QUALITY_TIEBREAK_WEIGHT = 0.06;
 const EFFECTIVE_RATING_SQL = `CASE WHEN w.emp_distinct_users >= ${MIN_USERS_FOR_LIVE_WORD_RATING} THEN w.rating ELSE COALESCE(w.prior_rating, w.rating) END`;
@@ -43,62 +44,111 @@ export function getDailyWordIds(dateStr = getTodayUtcDate()): number[] {
     .prepare(`SELECT word_ids_json FROM daily_challenges WHERE daily_date = ?`)
     .get(dateStr) as { word_ids_json: string } | undefined;
   if (cached) {
-    try {
-      const ids = JSON.parse(cached.word_ids_json) as number[];
-      if (Array.isArray(ids) && ids.length > 0) return ids;
-    } catch {
-      // fall through and regenerate
-    }
+    const ids = safeJsonParse<number[]>(cached.word_ids_json, []);
+    if (Array.isArray(ids) && ids.length === DAILY_TOTAL) return ids;
   }
 
-  const queryDailyCandidates = (minZipf: number, minQual: number, excludeHyphens: boolean) =>
-    db
+  // Deterministic 15-word escalating ramp: 5 rungs x 3 words (warmup -> common -> tricky -> hard -> boss)
+  const rng = seededRng(`spell.favet.net:daily15:${dateStr}`);
+  const pickedIds: number[] = [];
+  const used = new Set<number>();
+
+  const queryBand = (
+    tiers: number[],
+    minZipf: number,
+    minQual: number,
+    excludeHyphens: boolean,
+    preferCommon: boolean,
+  ) => {
+    const placeholders = tiers.map(() => '?').join(', ');
+    return db
       .prepare(
-        `SELECT w.id FROM words w
+        `SELECT w.id, ${EFFECTIVE_RATING_SQL} AS eff_r, w.is_common_misspelling
+         FROM words w
          WHERE w.status = 'active'
            AND w.has_audio = 1
            AND w.normalized NOT LIKE '% %'
            ${excludeHyphens ? "AND w.normalized NOT LIKE '%-%'" : ''}
            AND w.wordfreq_zipf >= ?
            AND w.quality_score >= ?
-           AND ${EFFECTIVE_RATING_SQL} BETWEEN 1250 AND 2050
+           AND w.difficulty_tier IN (${placeholders})
            AND (w.definition IS NOT NULL AND w.definition != '')
-         ORDER BY w.id ASC`,
+         ORDER BY ${preferCommon ? 'w.is_common_misspelling DESC,' : ''} w.id ASC`,
       )
-      .all(minZipf, minQual) as Array<{ id: number }>;
+      .all(minZipf, minQual, ...tiers) as Array<{
+      id: number;
+      eff_r: number;
+      is_common_misspelling: number;
+    }>;
+  };
 
-  let rows = queryDailyCandidates(2.0, 0.55, true);
-  if (rows.length < DAILY_TOTAL) rows = queryDailyCandidates(1.8, 0.40, true);
-  if (rows.length < DAILY_TOTAL) rows = queryDailyCandidates(0, 0, false);
-
-  let pickedIds: number[];
-  if (rows.length <= DAILY_TOTAL) {
-    pickedIds = rows.map((r) => r.id);
-  } else {
-    const rng = seededRng(`spell.favet.net:daily:${dateStr}`);
-    const picked = new Set<number>();
-    while (picked.size < DAILY_TOTAL) {
-      picked.add(rows[Math.floor(rng() * rows.length)].id);
+  for (const band of DAILY_BANDS) {
+    let pool = queryBand(band.tiers, 2.0, 0.55, true, Boolean(band.preferCommonMisspelling)).filter(
+      (r) => !used.has(r.id),
+    );
+    if (pool.length < band.count) {
+      pool = queryBand(band.tiers, 1.8, 0.40, true, Boolean(band.preferCommonMisspelling)).filter(
+        (r) => !used.has(r.id),
+      );
     }
-    pickedIds = Array.from(picked);
+    // Prefer common misspellings in everyday/tricky rungs when the pool is rich enough
+    const preferredPool = band.preferCommonMisspelling
+      ? pool.filter((r) => r.is_common_misspelling === 1)
+      : [];
+    const bandChosen: Array<{ id: number; eff_r: number }> = [];
+
+    const drawFrom = (source: Array<{ id: number; eff_r: number }>, need: number) => {
+      const avail = source.filter((r) => !used.has(r.id));
+      while (bandChosen.length < need && avail.length > 0) {
+        const idx = Math.floor(rng() * avail.length);
+        const [item] = avail.splice(idx, 1);
+        used.add(item.id);
+        bandChosen.push(item);
+      }
+    };
+
+    if (preferredPool.length >= band.count) {
+      drawFrom(preferredPool, band.count);
+    } else {
+      drawFrom(preferredPool, band.count);
+      drawFrom(pool, band.count);
+    }
+
+    bandChosen.sort((a, b) => a.eff_r - b.eff_r);
+    for (const c of bandChosen) pickedIds.push(c.id);
+  }
+
+  // Fallback for tiny test/starter corpora: fill remaining slots ordered ascending by effective rating
+  if (pickedIds.length < DAILY_TOTAL) {
+    const extras = db
+      .prepare(
+        `SELECT w.id, ${EFFECTIVE_RATING_SQL} AS eff_r
+         FROM words w
+         WHERE w.status = 'active'
+           AND w.has_audio = 1
+           AND w.normalized NOT LIKE '% %'
+           AND w.normalized NOT LIKE '%-%'
+           AND w.wordfreq_zipf >= 2.0
+           AND w.quality_score >= 0.55
+           AND (w.definition IS NOT NULL AND w.definition != '')
+         ORDER BY eff_r ASC, w.id ASC`,
+      )
+      .all() as Array<{ id: number; eff_r: number }>;
+    for (const e of extras) {
+      if (pickedIds.length >= DAILY_TOTAL) break;
+      if (!used.has(e.id)) {
+        used.add(e.id);
+        pickedIds.push(e.id);
+      }
+    }
   }
 
   if (pickedIds.length > 0) {
     db.prepare(
-      `INSERT OR IGNORE INTO daily_challenges(daily_date, word_ids_json, created_at)
-       VALUES(?, ?, ?)`,
+      `INSERT INTO daily_challenges(daily_date, word_ids_json, created_at)
+       VALUES(?, ?, ?)
+       ON CONFLICT(daily_date) DO UPDATE SET word_ids_json=excluded.word_ids_json, created_at=excluded.created_at`,
     ).run(dateStr, JSON.stringify(pickedIds), Date.now());
-    const stored = db
-      .prepare(`SELECT word_ids_json FROM daily_challenges WHERE daily_date = ?`)
-      .get(dateStr) as { word_ids_json: string } | undefined;
-    if (stored) {
-      try {
-        const ids = JSON.parse(stored.word_ids_json) as number[];
-        if (Array.isArray(ids) && ids.length > 0) return ids;
-      } catch {
-        // fall back to pickedIds
-      }
-    }
   }
 
   return pickedIds;
@@ -201,6 +251,10 @@ export function toPromptDTO(params: {
   dailyStep?: number;
   dailyTotal?: number;
   dailyDate?: string;
+  dailyNumber?: number;
+  dailyBand?: 1 | 2 | 3 | 4 | 5;
+  dailyBandLabel?: string;
+  dailyPoints?: number;
   selectionReason?: string;
 }): PromptWordDTO {
   const { word, audio, mode } = params;
@@ -240,6 +294,10 @@ export function toPromptDTO(params: {
     dailyStep: params.dailyStep,
     dailyTotal: params.dailyTotal,
     dailyDate: params.dailyDate,
+    dailyNumber: params.dailyNumber,
+    dailyBand: params.dailyBand,
+    dailyBandLabel: params.dailyBandLabel,
+    dailyPoints: params.dailyPoints,
     selectionReason: params.selectionReason,
     hintAvailable: {
       definition: Boolean(contextDefinition),

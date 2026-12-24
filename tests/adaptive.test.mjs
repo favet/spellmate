@@ -15,12 +15,15 @@ const { ensureProfile } = await import('../dist-server/server/profiles.js');
 const { getDailyWordIds, pickNextWord, getTodayUtcDate } = await import('../dist-server/server/selector.js');
 const { sessionRoutes } = await import('../dist-server/server/routes/session.js');
 const { authRoutes } = await import('../dist-server/server/routes/auth.js');
+const { audioRoutes } = await import('../dist-server/server/routes/audio.js');
 const { getStatsOverview } = await import('../dist-server/server/stats.js');
 const { COLD_WORD_RD, MIN_USERS_FOR_LIVE_WORD_RATING } = await import('../dist-server/shared/rating.js');
+const { computeDailyScore, formatDailyShareText } = await import('../dist-server/shared/daily.js');
 
 const app = new Hono();
 app.route('/', authRoutes);
 app.route('/', sessionRoutes);
+app.route('/', audioRoutes);
 
 test.after(() => {
   try {
@@ -93,29 +96,121 @@ test('has_audio trigger stays in sync across audio insert, quarantine, and delet
   assert.equal(db.prepare(`SELECT has_audio FROM words WHERE id = ?`).get(wid).has_audio, 0);
 });
 
-test('getDailyWordIds applies quality, Zipf, hyphen, and effective-rating filters', () => {
+test('getDailyWordIds builds a 15-word escalating ramp and applies quality filters', () => {
   const db = getDb();
-  // Seed 10 clean playable words in range + bad candidates that should be skipped
-  for (let i = 0; i < 10; i++) {
-    insertWord({ word: `cleanword${String.fromCharCode(97 + i)}`, priorRating: 1500, zipf: 4.0, quality: 0.9 });
+  // Seed 15 clean playable words across all 5 bands + bad candidates that should be skipped
+  for (let i = 0; i < 15; i++) {
+    const tier = Math.min(10, Math.floor((i * 10) / 15) + 1);
+    const wid = insertWord({
+      word: `cleanword${String.fromCharCode(97 + i)}`,
+      priorRating: 1100 + i * 70,
+      zipf: 4.0,
+      quality: 0.9,
+    });
+    db.prepare(`UPDATE words SET difficulty_tier = ? WHERE id = ?`).run(tier, wid);
   }
   const hyphenId = insertWord({ word: 'well-known', priorRating: 1500, zipf: 4.5, quality: 0.9 });
   const lowQualId = insertWord({ word: 'obscurejunk', priorRating: 1500, zipf: 1.2, quality: 0.2 });
-  const liveOutOfRangeId = insertWord({
-    word: 'liveshifted',
-    priorRating: 1500,
-    rating: 2200,
-    distinctUsers: MIN_USERS_FOR_LIVE_WORD_RATING,
-    zipf: 4.0,
-    quality: 0.9,
-  });
 
   db.prepare(`DELETE FROM daily_challenges WHERE daily_date = '2099-01-01'`).run();
   const ids = getDailyWordIds('2099-01-01');
-  assert.equal(ids.length, 10);
+  assert.equal(ids.length, 15);
   assert.equal(ids.includes(hyphenId), false);
   assert.equal(ids.includes(lowQualId), false);
-  assert.equal(ids.includes(liveOutOfRangeId), false);
+
+  // Verify easy -> hard escalation across the ramp
+  const ratings = ids.map((id) => db.prepare(`SELECT prior_rating FROM words WHERE id = ?`).get(id).prior_rating);
+  assert.ok(ratings[0] < ratings[ratings.length - 1], `expected ramp ${ratings[0]} < ${ratings[ratings.length - 1]}`);
+});
+
+test('daily weighted scoring and share formatter mirror rung weights and voided flags', () => {
+  const allRight = new Array(15).fill(true);
+  assert.equal(computeDailyScore(allRight), 3600);
+  // 1 boss right (450) > 3 warmups right (300)
+  const bossOnly = new Array(15).fill(false);
+  bossOnly[14] = true;
+  const warmupsOnly = [true, true, true, ...new Array(12).fill(false)];
+  assert.ok(computeDailyScore(bossOnly) > computeDailyScore(warmupsOnly));
+
+  const results = [true, true, true, true, true, false, true, true, true, true, false, true, null, true, false];
+  const text = formatDailyShareText({
+    dailyNumber: 3,
+    score: computeDailyScore(results),
+    maxScore: 3150,
+    correct: 11,
+    total: 14,
+    elapsedMs: 42300,
+    results,
+  });
+  assert.match(text, /spellmate #3/);
+  assert.match(text, /⬜🟩🟥/);
+  assert.match(text, /https:\/\/spell\.favet\.net/);
+});
+
+test('flagging audio reverts attempt, skips retype, and excludes word from Daily score', async () => {
+  const db = getDb();
+  const profile = ensureProfile(null);
+  const startRating = profile.rating;
+  const cookie = `spellmate_pid=${profile.id}`;
+  const dailyDate = getTodayUtcDate();
+  const dailyIds = getDailyWordIds(dailyDate);
+  const flaggedWordId = dailyIds[0];
+  const flaggedAudio = db
+    .prepare(`SELECT id FROM audio_assets WHERE word_id = ? AND status = 'active' LIMIT 1`)
+    .get(flaggedWordId);
+
+  // Wrong attempt in daily mode -> requiresRetype must be false
+  const badRes = await (
+    await app.request('/api/attempt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({
+        wordId: flaggedWordId,
+        audioAssetId: flaggedAudio.id,
+        submittedText: 'totallywrong',
+        mode: 'daily',
+      }),
+    })
+  ).json();
+  assert.equal(badRes.requiresRetype, false);
+  assert.notEqual(Math.round(badRes.newUserRating), Math.round(startRating));
+
+  // Flagging that clip reverts rating & marks attempt excluded
+  const flagRes = await (
+    await app.request(`/api/audio/${flaggedAudio.id}/flag`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ reason: 'mispronounced' }),
+    })
+  ).json();
+  assert.equal(flagRes.excludedAttempts, 1);
+  assert.equal(flagRes.revertedRating, true);
+  assert.equal(Math.round(flagRes.profile.rating), Math.round(startRating));
+
+  // Complete remaining 14 daily words cleanly
+  for (let i = 1; i < dailyIds.length; i++) {
+    const wid = dailyIds[i];
+    const hw = db.prepare(`SELECT headword FROM words WHERE id = ?`).get(wid).headword;
+    const aid = db.prepare(`SELECT id FROM audio_assets WHERE word_id = ? AND status = 'active' LIMIT 1`).get(wid).id;
+    await app.request('/api/attempt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ wordId: wid, audioAssetId: aid, submittedText: hw, mode: 'daily' }),
+    });
+  }
+
+  const done = await (
+    await app.request('/api/daily/complete', {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    })
+  ).json();
+  assert.equal(done.ok, true);
+  assert.equal(done.total, 14);
+  assert.equal(done.correct, 14);
+  assert.equal(done.maxScore, 3500);
+  assert.equal(done.score, 3500);
+  assert.equal(done.results[0], null);
 });
 
 test('selector respects effective live rating once emp_distinct_users >= threshold', () => {

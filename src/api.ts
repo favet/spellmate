@@ -5,6 +5,7 @@ import type {
   DailyCompleteResultDTO,
   InputDevice,
   LeaderboardDTO,
+  MyDailySummaryDTO,
   OverrideTypoResultDTO,
   PracticeMode,
   ProfileDTO,
@@ -57,6 +58,13 @@ export const api = {
       body: JSON.stringify({ handle, passphrase }),
     }),
   logout: () => apiFetch<ProfileDTO>('/api/auth/logout', { method: 'POST' }),
+  getDailyStatus: () =>
+    apiFetch<{
+      dailyDate: string;
+      dailyNumber: number;
+      maxScore: number;
+      myDaily: MyDailySummaryDTO | null;
+    }>('/api/daily/status'),
   getLeaderboard: () => apiFetch<LeaderboardDTO>('/api/leaderboard'),
   completeDaily: () =>
     apiFetch<DailyCompleteResultDTO>('/api/daily/complete', {
@@ -104,10 +112,14 @@ export const api = {
   overrideTypo: (attemptId: number) =>
     apiFetch<OverrideTypoResultDTO>(`/api/attempt/${attemptId}/override-typo`, { method: 'POST' }),
   flagAudio: (audioId: number, reason = 'bad_pronunciation') =>
-    apiFetch<{ ok: boolean; nextClip: AudioAssetDTO | null; remainingCount: number }>(
-      `/api/audio/${audioId}/flag`,
-      { method: 'POST', body: JSON.stringify({ reason }) },
-    ),
+    apiFetch<{
+      ok: boolean;
+      nextClip: AudioAssetDTO | null;
+      remainingCount: number;
+      excludedAttempts: number;
+      revertedRating: boolean;
+      profile: ProfileDTO;
+    }>(`/api/audio/${audioId}/flag`, { method: 'POST', body: JSON.stringify({ reason }) }),
   getStats: () => apiFetch<StatsOverviewDTO>('/api/stats'),
   getList: () =>
     apiFetch<{

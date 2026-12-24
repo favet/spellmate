@@ -63,7 +63,7 @@ export function LeaderboardView({ profile, onStartDaily, onOpenAuth }: Leaderboa
             onClick={() => setTab('daily')}
             className={tab === 'daily' ? 'text-[#e2b714]' : 'text-[#6e7380] hover:text-[#d8dadf]'}
           >
-            daily 10 · {board.dailyDate}
+            daily #{board.dailyNumber} · {board.dailyDate}
           </button>
           <button
             onClick={() => setTab('overall')}
@@ -96,7 +96,7 @@ export function LeaderboardView({ profile, onStartDaily, onOpenAuth }: Leaderboa
             onClick={onStartDaily}
             className="text-[#e2b714] transition hover:text-white"
           >
-            {board.myDailyCompleted ? 'replay daily 10' : 'play daily 10 →'}
+            {board.myDailyCompleted ? 'replay daily 15' : 'play daily 15 →'}
           </button>
         </div>
       </div>
@@ -108,6 +108,7 @@ export function LeaderboardView({ profile, onStartDaily, onOpenAuth }: Leaderboa
               <tr className="border-b border-[#252830] text-[11px] text-[#6e7380]">
                 <th className="py-2 pr-3 font-normal">#</th>
                 <th className="py-2 pr-3 font-normal">player</th>
+                <th className="py-2 pr-3 font-normal">points</th>
                 <th className="py-2 pr-3 font-normal">score</th>
                 <th className="py-2 pr-3 font-normal">time</th>
                 <th className="py-2 font-normal text-right">rating</th>
@@ -118,6 +119,9 @@ export function LeaderboardView({ profile, onStartDaily, onOpenAuth }: Leaderboa
                 <tr key={`${row.rank}-${row.handle}`} className={row.isMe ? 'text-[#e2b714]' : 'text-[#d8dadf]'}>
                   <td className="py-2.5 pr-3 text-[#6e7380]">{row.rank}</td>
                   <td className="py-2.5 pr-3">{row.handle}</td>
+                  <td className="py-2.5 pr-3 font-medium text-[#e2b714]">
+                    {row.score.toLocaleString()}
+                  </td>
                   <td className="py-2.5 pr-3 text-[#68c29e]">
                     {row.correct}/{row.total}
                   </td>
@@ -129,8 +133,8 @@ export function LeaderboardView({ profile, onStartDaily, onOpenAuth }: Leaderboa
               ))}
               {board.daily.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="py-12 text-center text-[#6e7380]">
-                    no one has finished today&apos;s daily 10 yet. be the first.
+                  <td colSpan={6} className="py-12 text-center text-[#6e7380]">
+                    no one has finished today&apos;s daily 15 yet. be the first.
                   </td>
                 </tr>
               )}

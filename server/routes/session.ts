@@ -16,12 +16,8 @@ import { applyStatsAttemptDelta, ensureMaterializedStats, getDeviceBaselineMsPer
 import { cardFromRow, getWordPatterns, loadCardRow, resolveProfile, saveCard, type StoredCardRow } from '../http.js';
 import { classifyAttempt, normalizeAttempt } from '../../shared/diff.js';
 import { maskWordInText } from '../../shared/mask.js';
-import {
-  applyInactivityRdDecay,
-  COLD_WORD_RD,
-  MIN_USERS_FOR_LIVE_WORD_RATING,
-  updateGlicko2,
-} from '../../shared/rating.js';
+import { applyInactivityRdDecay, COLD_WORD_RD, MIN_USERS_FOR_LIVE_WORD_RATING, updateGlicko2 } from '../../shared/rating.js';
+import { getDailyBandForIndex, getDailyNumber } from '../../shared/daily.js';
 import type {
   AttemptResultDTO,
   InputDevice,
@@ -51,9 +47,10 @@ sessionRoutes.post('/api/session/next', async (c) => {
   const mode: PracticeMode = body.mode || 'adaptive';
   const db = getDb();
 
-  // Daily 10 mode returns the exact same locked 10 words for every player today
+  // Daily 15 mode returns the exact same escalating 15-word ramp for every player today
   if (mode === 'daily') {
     const dailyDate = getTodayUtcDate();
+    const dailyNumber = getDailyNumber(dailyDate);
     const dailyIds = getDailyWordIds(dailyDate);
     const prompts = [];
     for (let i = 0; i < dailyIds.length; i++) {
@@ -64,6 +61,7 @@ sessionRoutes.post('/api/session/next', async (c) => {
       const audio: AudioRow | undefined =
         cands[0] || getAudioCandidates(profile.id, w.id, true)[0];
       if (!audio) continue;
+      const band = getDailyBandForIndex(i);
       prompts.push(
         toPromptDTO({
           profileId: profile.id,
@@ -74,6 +72,10 @@ sessionRoutes.post('/api/session/next', async (c) => {
           dailyStep: i + 1,
           dailyTotal: dailyIds.length,
           dailyDate,
+          dailyNumber,
+          dailyBand: band.band,
+          dailyBandLabel: band.label,
+          dailyPoints: band.points,
         }),
       );
     }
@@ -450,7 +452,7 @@ sessionRoutes.post('/api/attempt', async (c) => {
     errorType: cls.errorType,
     diff: cls.diff,
     spanResults: cls.spanResults,
-    requiresRetype: !cls.isCorrect && !isRetype,
+    requiresRetype: !cls.isCorrect && !isRetype && body.mode !== 'daily',
     fsrsRating: fsrsRatingNum,
     eloDelta,
     newUserRating: Math.round(newUserRating),
@@ -463,12 +465,15 @@ sessionRoutes.post('/api/attempt', async (c) => {
   return c.json(result);
 });
 
-// One-click "that was a keyboard slip, not a spelling mistake" override (disabled in Daily).
-// Excludes attempt from materialized stats and reverts Glicko-2, streak, and FSRS card when safe.
-sessionRoutes.post('/api/attempt/:id/override-typo', (c) => {
-  const profile = resolveProfile(c);
+// Shared atomic rollback for excluding an attempt (typo override or flagged bad audio).
+export function excludeAttempt(
+  profileId: string,
+  attemptId: number,
+  opts?: { allowDaily?: boolean },
+):
+  | { ok: true; revertedRating: boolean; alreadyExcluded: boolean }
+  | { ok: false; status: 403 | 404; error: string } {
   const db = getDb();
-  const attemptId = Number(c.req.param('id'));
   const row = db
     .prepare(
       `SELECT a.*, w.surface_origin, LENGTH(w.headword) AS headword_len
@@ -476,7 +481,7 @@ sessionRoutes.post('/api/attempt/:id/override-typo', (c) => {
        JOIN words w ON w.id = a.word_id
        WHERE a.id = ? AND a.profile_id = ?`,
     )
-    .get(attemptId, profile.id) as
+    .get(attemptId, profileId) as
     | {
         id: number;
         word_id: number;
@@ -502,21 +507,16 @@ sessionRoutes.post('/api/attempt/:id/override-typo', (c) => {
       }
     | undefined;
 
-  if (!row) return c.json({ error: 'Attempt not found' }, 404);
-  if (row.mode === 'daily') {
-    return c.json({ error: 'Typo overrides are disabled in Daily mode.' }, 403);
+  if (!row) return { ok: false, status: 404, error: 'Attempt not found' };
+  if (!opts?.allowDaily && row.mode === 'daily') {
+    return { ok: false, status: 403, error: 'Typo overrides are disabled in Daily mode.' };
   }
   if (row.is_typo_override === 1) {
-    const res: OverrideTypoResultDTO = {
-      ok: true,
-      revertedRating: false,
-      profile: toProfileDTO(ensureProfile(profile.id)),
-    };
-    return c.json(res);
+    return { ok: true, revertedRating: false, alreadyExcluded: true };
   }
 
   let revertedRating = false;
-  if (row.is_retype_correction === 0) ensureMaterializedStats(profile.id);
+  if (row.is_retype_correction === 0) ensureMaterializedStats(profileId);
   db.exec('BEGIN');
   try {
     db.prepare(`UPDATE attempts SET is_typo_override = 1 WHERE id = ?`).run(attemptId);
@@ -524,7 +524,7 @@ sessionRoutes.post('/api/attempt/:id/override-typo', (c) => {
     if (row.is_retype_correction === 0) {
       const spans = safeJsonParse<Array<{ patternId: string; matched: boolean }>>(row.span_results_json, []);
       applyStatsAttemptDelta({
-        profileId: profile.id,
+        profileId,
         origin: row.surface_origin,
         headwordLen: row.headword_len,
         submittedText: row.submitted_text,
@@ -535,50 +535,47 @@ sessionRoutes.post('/api/attempt/:id/override-typo', (c) => {
         skipEnsure: true,
       });
 
-      // Determine whether this attempt was the user's only active attempt on this word and/or a cold attempt
       const remainingByMe = db
         .prepare(
           `SELECT 1 FROM attempts
            WHERE profile_id = ? AND word_id = ? AND is_retype_correction = 0 AND is_typo_override = 0 AND id != ?
            LIMIT 1`,
         )
-        .get(profile.id, row.word_id, row.id);
+        .get(profileId, row.word_id, row.id);
       const priorAtRow = db
         .prepare(
           `SELECT MAX(created_at) AS last_at FROM attempts
            WHERE profile_id = ? AND word_id = ? AND is_retype_correction = 0 AND is_typo_override = 0 AND id < ?`,
         )
-        .get(profile.id, row.word_id, row.id) as { last_at: number | null };
+        .get(profileId, row.word_id, row.id) as { last_at: number | null };
       const wasCold = !priorAtRow?.last_at || row.created_at - priorAtRow.last_at >= 7 * 86400_000;
 
-      // Revert FSRS card state if no newer active graded attempt exists for this word
       const newerForWord = db
         .prepare(
           `SELECT 1 FROM attempts
            WHERE profile_id = ? AND word_id = ? AND is_retype_correction = 0 AND is_typo_override = 0 AND id > ?
            LIMIT 1`,
         )
-        .get(profile.id, row.word_id, row.id);
+        .get(profileId, row.word_id, row.id);
       if (!newerForWord && row.prev_card_json) {
         if (row.prev_card_json === '__NONE__') {
           db.prepare(`DELETE FROM card_state WHERE profile_id = ? AND word_id = ?`).run(
-            profile.id,
+            profileId,
             row.word_id,
           );
         } else {
           const parsedCard = safeJsonParse<StoredCardRow | null>(row.prev_card_json, null);
-          if (parsedCard) saveCard(profile.id, row.word_id, cardFromRow(parsedCard));
+          if (parsedCard) saveCard(profileId, row.word_id, cardFromRow(parsedCard));
         }
       }
 
-      // Revert Glicko-2 + streak cleanly when this is the player's latest active graded attempt
       const newerGlobal = db
         .prepare(
           `SELECT 1 FROM attempts
            WHERE profile_id = ? AND is_retype_correction = 0 AND is_typo_override = 0 AND id > ?
            LIMIT 1`,
         )
-        .get(profile.id, row.id);
+        .get(profileId, row.id);
       if (
         !newerGlobal &&
         row.prev_user_rating !== null &&
@@ -597,7 +594,7 @@ sessionRoutes.post('/api/attempt/:id/override-typo', (c) => {
           row.prev_user_volatility,
           row.prev_streak,
           row.prev_best_streak,
-          profile.id,
+          profileId,
         );
         if (
           row.prev_word_rating !== null &&
@@ -631,9 +628,20 @@ sessionRoutes.post('/api/attempt/:id/override-typo', (c) => {
     throw err;
   }
 
+  return { ok: true, revertedRating, alreadyExcluded: false };
+}
+
+// One-click "that was a keyboard slip, not a spelling mistake" override (disabled in Daily).
+// Excludes attempt from materialized stats and reverts Glicko-2, streak, and FSRS card when safe.
+sessionRoutes.post('/api/attempt/:id/override-typo', (c) => {
+  const profile = resolveProfile(c);
+  const attemptId = Number(c.req.param('id'));
+  const out = excludeAttempt(profile.id, attemptId, { allowDaily: false });
+  if (!out.ok) return c.json({ error: out.error }, out.status);
+
   const res: OverrideTypoResultDTO = {
     ok: true,
-    revertedRating,
+    revertedRating: out.revertedRating,
     profile: toProfileDTO(ensureProfile(profile.id)),
   };
   return c.json(res);
