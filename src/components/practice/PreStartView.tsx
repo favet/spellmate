@@ -81,7 +81,7 @@ export function PreStartView({
             </div>
 
             <p className="text-[11px] text-[#6e7380]">
-              15 escalating words · max {DAILY_MAX_SCORE.toLocaleString()} pts · one scored run
+              15 escalating words · +500 perfect bonus · {DAILY_MAX_SCORE.toLocaleString()} max
             </p>
 
             {myDaily && (

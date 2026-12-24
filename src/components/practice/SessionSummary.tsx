@@ -147,6 +147,7 @@ export function SessionSummary({
                 </div>
                 <div className="mt-1 text-[11px] text-[#6e7380]">
                   {countedCorrect}/{countedTotal} ({acc}%) · {formatDurationSec(sessionStats.elapsedMsSum)}
+                  {countedTotal > 0 && countedCorrect === countedTotal ? ' · +500 perfect' : ''}
                   {dailyRank && !dailyAlreadyRecorded ? ` · #${dailyRank} today` : ''}
                 </div>
               </>

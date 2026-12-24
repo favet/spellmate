@@ -125,8 +125,8 @@ test('getDailyWordIds builds a 15-word escalating ramp and applies quality filte
 
 test('daily weighted scoring and share formatter mirror rung weights and voided flags', () => {
   const allRight = new Array(15).fill(true);
-  assert.equal(computeDailyScore(allRight), 3600);
-  // 1 boss right (450) > 3 warmups right (300)
+  assert.equal(computeDailyScore(allRight), 5000);
+  // 1 boss right (500) > 3 warmups right (300)
   const bossOnly = new Array(15).fill(false);
   bossOnly[14] = true;
   const warmupsOnly = [true, true, true, ...new Array(12).fill(false)];
@@ -136,7 +136,7 @@ test('daily weighted scoring and share formatter mirror rung weights and voided 
   const text = formatDailyShareText({
     dailyNumber: 3,
     score: computeDailyScore(results),
-    maxScore: 3150,
+    maxScore: 4500,
     correct: 11,
     total: 14,
     elapsedMs: 42300,
@@ -208,8 +208,8 @@ test('flagging audio reverts attempt, skips retype, and excludes word from Daily
   assert.equal(done.ok, true);
   assert.equal(done.total, 14);
   assert.equal(done.correct, 14);
-  assert.equal(done.maxScore, 3500);
-  assert.equal(done.score, 3500);
+  assert.equal(done.maxScore, 4900);
+  assert.equal(done.score, 4900);
   assert.equal(done.results[0], null);
 });
 

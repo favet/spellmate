@@ -10,7 +10,13 @@ import {
   updateProfilePrefs,
 } from '../profiles.js';
 import { DAILY_TOTAL, getDailyWordIds, getTodayUtcDate } from '../selector.js';
-import { DAILY_MAX_SCORE, getDailyNumber, getDailyPointsForIndex } from '../../shared/daily.js';
+import {
+  computeDailyMaxScore,
+  DAILY_MAX_SCORE,
+  DAILY_PERFECT_BONUS,
+  getDailyNumber,
+  getDailyPointsForIndex,
+} from '../../shared/daily.js';
 import { checkRateLimit, getClientIp, resolveProfile, setProfileCookie } from '../http.js';
 import type {
   DailyCompleteResultDTO,
@@ -57,17 +63,12 @@ function loadMyDailySummary(profileId: string, dailyDate: string): MyDailySummar
     ) as { rk: number };
 
   const results = safeJsonParse<Array<boolean | null>>(row.results_json, []);
-  let computedMax = 0;
-  if (results.length === DAILY_TOTAL) {
-    for (let i = 0; i < DAILY_TOTAL; i++) {
-      if (results[i] !== null) computedMax += getDailyPointsForIndex(i);
-    }
-  }
+  const computedMax = results.length === DAILY_TOTAL ? computeDailyMaxScore(results) : DAILY_MAX_SCORE;
   return {
     dailyDate,
     dailyNumber: getDailyNumber(dailyDate),
     score: Number(row.score ?? 0),
-    maxScore: computedMax || DAILY_MAX_SCORE,
+    maxScore: computedMax,
     correct: Number(row.correct),
     total: Number(row.total),
     elapsedMs: Number(row.elapsed_ms),
@@ -365,6 +366,12 @@ authRoutes.post('/api/daily/complete', (c) => {
     elapsedMs += Math.max(0, Number(r.recall_latency_ms ?? 0)) + Math.max(0, Number(r.active_typing_ms ?? 0));
     minTs = Math.min(minTs, Number(r.created_at));
     maxTs = Math.max(maxTs, Number(r.created_at));
+  }
+  if (countedTotal > 0 && correct === countedTotal) {
+    score += DAILY_PERFECT_BONUS;
+  }
+  if (countedTotal > 0) {
+    maxPossibleScore += DAILY_PERFECT_BONUS;
   }
   if (elapsedMs <= 0 && maxTs > minTs && Number.isFinite(minTs)) {
     elapsedMs = maxTs - minTs;

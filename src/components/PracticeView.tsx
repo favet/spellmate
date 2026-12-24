@@ -329,7 +329,7 @@ export function PracticeView({
           )}
 
           <div
-            key={s.shakeTick}
+            key={`${s.shakeTick}-${s.flashOkTick}`}
             className={`relative ${
               s.shakeTick > 0 && (s.retypeError || (s.result && !s.result.isCorrect && !s.retypeMode))
                 ? 'animate-shake'
@@ -358,10 +358,41 @@ export function PracticeView({
                     ? 'border-[#68c29e]/55 text-[#68c29e]'
                     : s.retypeMode
                       ? 'border-[#d9a441] text-[#d8dadf]'
-                      : 'border-[#e2b714] text-[#e5e7ec]'
+                      : s.flashOkTick > 0 && !s.typed
+                        ? 'border-[#68c29e] text-[#e5e7ec]'
+                        : 'border-[#e2b714] text-[#e5e7ec]'
               }`}
             />
           </div>
+
+          {!s.result && s.lastCorrectFeedback && (
+            <div className="animate-in mt-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] text-[#6e7380]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#68c29e]" />
+              <span className={s.lastCorrectFeedback.flagged ? 'line-through text-[#585d6b]' : 'text-[#9ba0ad]'}>
+                {s.lastCorrectFeedback.headword}
+              </span>
+              <span className="tabular-nums font-medium text-[#68c29e]">
+                {s.lastCorrectFeedback.flagged ? 'excluded' : s.lastCorrectFeedback.label}
+              </span>
+              {s.lastCorrectFeedback.pauseChar && !s.lastCorrectFeedback.flagged && (
+                <span className="text-[#585d6b]">
+                  · paused at <span className="font-mono text-[#d9a441]">‘{s.lastCorrectFeedback.pauseChar}’</span>
+                </span>
+              )}
+              {s.lastCorrectFeedback.note && !s.lastCorrectFeedback.flagged && (
+                <span className="text-[#78b7d9]">· {s.lastCorrectFeedback.note}</span>
+              )}
+              {!s.lastCorrectFeedback.flagged && (
+                <button
+                  type="button"
+                  onClick={() => s.handleFlagAudio(s.lastCorrectFeedback!.audioId, 'bad_pronunciation', false)}
+                  className="text-[#464a55] transition hover:text-[#d96b6b]"
+                >
+                  · flag
+                </button>
+              )}
+            </div>
+          )}
 
           {s.result && (
             <RevealPanel
