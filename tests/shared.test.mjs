@@ -103,6 +103,16 @@ test('maskWordInText masks exact words, inflections, stems, smart quotes, and va
     'The ________ looks bright.',
   );
   assert.equal(maskWordInText('accommodate', 'Synonyms: adapt, fit'), null);
+  assert.equal(maskWordInText('preferring', 'present participle and gerund of prefer'), null);
+  assert.equal(maskWordInText('united', 'simple past and past participle of unite'), null);
+  assert.equal(maskWordInText('helps', 'third-person singular simple present indicative of help'), null);
+  assert.equal(maskWordInText('largest', 'superlative form of large: most large'), null);
+  assert.equal(maskWordInText('talking', 'The action of the verb talk.'), null);
+  assert.equal(maskWordInText('traditional', 'Of, relating to, or derived from tradition.'), null);
+  assert.equal(maskWordInText('financial', 'Related to finance.'), null);
+  assert.equal(maskWordInText('oxford', 'Alternative letter-case form of Oxford (cloth)'), null);
+  assert.equal(maskWordInText('exam', 'Clipping of examination, especially when meaning "test".'), null);
+  assert.equal(maskWordInText('separate', 'Forming or viewed as a unit apart or by itself.'), 'Forming or viewed as a unit apart or by itself.');
 });
 
 test('classifyOrigin prefers borrowing donor after Old English when cued by from/via', () => {

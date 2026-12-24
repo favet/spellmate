@@ -211,14 +211,21 @@ export function maskWordInText(
     }
   }
 
-  // Drop tautological circular definitions left empty after masking
-  // (e.g. "The state of being ________.", "In an ________ manner.", "plural of ________")
-  if (
-    /^(?:the\s+)?(?:state|condition|quality|act|action|process|instance|fact|property|result)\s+of\s+(?:being|having|becoming|making|doing|feeling)?\s*(?:an?\s+|the\s+)?________[.,;:\s]*$/i.test(out) ||
-    /^(?:in\s+(?:an?|the)\s+)?________\s+manner[.,;:\s]*$/i.test(out) ||
-    /^(?:plural|singular|past(?:\s+tense)?|present(?:\s+participle)?|past\s+participle|comparative|superlative|alternative\s+spelling|american\s+and\s+oxford\s+british\s+english\s+standard\s+spelling|british\s+english\s+standard\s+spelling)\s+(?:form\s+)?of\s+(?:the\s+|an?\s+)?________[.,;:\s]*$/i.test(out) ||
-    /^(?:of\s+or\s+(?:relating|pertaining)\s+to|pertaining\s+to|relating\s+to|characterized\s+by|characterised\s+by|possessing|exhibiting|providing|resembling|like)\s+(?:an?\s+|the\s+)?________[.,;:\s]*$/i.test(out)
-  ) {
+  // Drop tautological circular / Wiktionary form-of definitions left empty after masking
+  // (e.g. "present participle and gerund of ________", "simple past and past participle of ________",
+  // "third-person singular simple present indicative of ________", "comparative form of ________: more ________",
+  // "The action of the verb to ________.", "Of, relating to, or derived from ________.")
+  const TAUTOLOGICAL_DEF_RE = [
+    /^(?:the\s+)?(?:state|condition|quality|act|action|process|instance|fact|property|result|sound|manner|habit|practice|ability|capacity|act\s+or\s+instance)\s+of\s+(?:being|having|becoming|making|doing|feeling|giving|taking|the\s+verb(?:\s+to)?|something\s+that|one\s+who|a\s+person\s+who)?\s*(?:an?\s+|the\s+|to\s+)?________[.,;:\s]*$/i,
+    /^(?:in\s+(?:an?|the)\s+)?________\s+manner[.,;:\s]*$/i,
+    /^(?:an?\s+|the\s+|________\s+)?(?:(?:first|second|third)[- ]person\s+)?(?:singular|plural|simple\s+past|past\s+tense|past\s+participle|past|present\s+participle|present\s+indicative|present|simple\s+present|indicative|subjunctive|imperative|infinitive|gerund|comparative|superlative|diminutive|augmentative|reflexive|attributive|abbreviation|initialism|acronym|contraction|clipping|obsolete|archaic|dated|nonstandard|misspelling|uncommon|alternative(?:\s+letter-case|\s+case)?|us|u\.s\.|uk|u\.k\.|american(?:\s+and\s+oxford\s+british)?(?:\s+english)?(?:\s+standard)?|british(?:\s+english)?(?:\s+standard)?|commonwealth|canadian|australian|variant|eye[- ]?dialect|spelling|form|tense|person)(?:[\s,/]+(?:and|or)?[\s,/]*(?:first|second|third)[- ]person|[\s,/]+(?:and|or)?[\s,/]*(?:singular|plural|simple\s+past|past\s+tense|past\s+participle|past|present\s+participle|present\s+indicative|present|simple\s+present|indicative|subjunctive|imperative|infinitive|gerund|comparative|superlative|diminutive|augmentative|reflexive|attributive|abbreviation|initialism|acronym|contraction|clipping|obsolete|archaic|dated|nonstandard|misspelling|uncommon|alternative(?:\s+letter-case|\s+case)?|us|u\.s\.|uk|u\.k\.|american|british|english|standard|variant|eye[- ]?dialect|spelling|form|tense|person))*\s+(?:of|for)\s+(?:the\s+|an?\s+|to\s+)?________(?:\s*(?:[:;,.(\-+]|and\s+________|is\.?|\+\s*[a-z]+).*)?$/i,
+    /^(?:of(?:,\s*|\s+or\s+|\s+and\s+|\s+)|relating\s+to|pertaining\s+to|derived\s+from|associated\s+with|connected\s+(?:to|with)|characterized\s+by|characterised\s+by|possessing|exhibiting|providing|resembling|like|related\s+to|referring\s+to)(?:[\s,]+(?:or|and|relating\s+to|pertaining\s+to|derived\s+from|associated\s+with|connected\s+with|of))*\s+(?:an?\s+|the\s+)?________[.,;:\s]*$/i,
+    /^(?:one\s+who|someone\s+who|something\s+that|that\s+which|a\s+person\s+who)\s+________[.,;:\s]*$/i,
+    /^(?:most|more|less|least)\s+________[.,;:\s]*$/i,
+    /^(?:a|an|the)\s+________[.,;:\s]*$/i,
+    /^________[.,;:\s]*$/,
+  ];
+  if (TAUTOLOGICAL_DEF_RE.some((re) => re.test(out))) {
     return null;
   }
 
