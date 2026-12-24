@@ -98,12 +98,13 @@ test('has_audio trigger stays in sync across audio insert, quarantine, and delet
 
 test('getDailyWordIds builds a 15-word escalating ramp and applies quality filters', () => {
   const db = getDb();
-  // Seed 15 clean playable words across all 5 bands + bad candidates that should be skipped
+  // Seed 15 clean playable words across T4–T10 matching the new Daily ramp + bad candidates
+  const seedTiers = [4, 4, 5, 6, 6, 6, 7, 7, 8, 9, 9, 9, 10, 10, 10];
   for (let i = 0; i < 15; i++) {
-    const tier = Math.min(10, Math.floor((i * 10) / 15) + 1);
+    const tier = seedTiers[i];
     const wid = insertWord({
       word: `cleanword${String.fromCharCode(97 + i)}`,
-      priorRating: 1100 + i * 70,
+      priorRating: 1350 + i * 50,
       zipf: 4.0,
       quality: 0.9,
     });
@@ -151,6 +152,9 @@ test('getDailyWordIds strict mode rejects flagged audio, truncated defs, form-of
   const badFormOf = insertWord({ word: 'badattended', priorRating: 1250, zipf: 4.5, quality: 0.95, definition: 'simple past and past participle of attend' });
   db.prepare(`UPDATE words SET difficulty_tier = 2, example_sentence = 'She badattended the talk.', cloze_sentence = 'She ________ the talk.' WHERE id = ?`).run(badFormOf);
 
+  const badCompound = insertWord({ word: 'arrowhead', priorRating: 1250, zipf: 4.5, quality: 0.95, definition: 'The pointed part of an arrow.' });
+  db.prepare(`UPDATE words SET difficulty_tier = 2, example_sentence = 'He found an arrowhead.', cloze_sentence = 'He found an ________.' WHERE id = ?`).run(badCompound);
+
   db.prepare(`DELETE FROM daily_challenges WHERE daily_date = '2099-02-02'`).run();
   const ids = getDailyWordIds('2099-02-02');
   assert.equal(ids.length, 15);
@@ -158,6 +162,7 @@ test('getDailyWordIds strict mode rejects flagged audio, truncated defs, form-of
   assert.equal(ids.includes(badColon), false);
   assert.equal(ids.includes(badInflectCloze), false);
   assert.equal(ids.includes(badFormOf), false);
+  assert.equal(ids.includes(badCompound), false);
 });
 
 test('daily weighted scoring and share formatter mirror rung weights and voided flags', () => {
@@ -184,47 +189,66 @@ test('daily weighted scoring and share formatter mirror rung weights and voided 
   assert.match(text, /https:\/\/spell\.favet\.net/);
 });
 
-test('flagging audio reverts attempt, skips retype, and excludes word from Daily score', async () => {
+test('flagging audio reverts practice attempts, skips retype, and NEVER voids Daily score', async () => {
   const db = getDb();
   const profile = ensureProfile(null);
   const startRating = profile.rating;
   const cookie = `spellmate_pid=${profile.id}`;
+
+  // 1) Practice mode: flagging reverts rating and excludes attempt
+  const practiceWid = insertWord({ word: 'flagpractice', priorRating: 1500 });
+  const practiceAid = db.prepare(`SELECT id FROM audio_assets WHERE word_id = ? LIMIT 1`).get(practiceWid).id;
+  const pBad = await (
+    await app.request('/api/attempt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ wordId: practiceWid, audioAssetId: practiceAid, submittedText: 'wrong', mode: 'adaptive' }),
+    })
+  ).json();
+  assert.equal(pBad.requiresRetype, true);
+  const pFlag = await (
+    await app.request(`/api/audio/${practiceAid}/flag`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ reason: 'mispronounced' }),
+    })
+  ).json();
+  assert.equal(pFlag.excludedAttempts, 1);
+  assert.equal(pFlag.revertedRating, true);
+  assert.equal(Math.round(pFlag.profile.rating), Math.round(startRating));
+
+  // 2) Daily mode: flagging reports audio WITHOUT voiding score or preserving perfect bonus
   const dailyDate = getTodayUtcDate();
   const dailyIds = getDailyWordIds(dailyDate);
-  const flaggedWordId = dailyIds[0];
-  const flaggedAudio = db
+  const dailyFirstWid = dailyIds[0];
+  const dailyFirstAid = db
     .prepare(`SELECT id FROM audio_assets WHERE word_id = ? AND status = 'active' LIMIT 1`)
-    .get(flaggedWordId);
+    .get(dailyFirstWid).id;
 
-  // Wrong attempt in daily mode -> requiresRetype must be false
   const badRes = await (
     await app.request('/api/attempt', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({
-        wordId: flaggedWordId,
-        audioAssetId: flaggedAudio.id,
+        wordId: dailyFirstWid,
+        audioAssetId: dailyFirstAid,
         submittedText: 'totallywrong',
         mode: 'daily',
       }),
     })
   ).json();
   assert.equal(badRes.requiresRetype, false);
-  assert.notEqual(Math.round(badRes.newUserRating), Math.round(startRating));
 
-  // Flagging that clip reverts rating & marks attempt excluded
   const flagRes = await (
-    await app.request(`/api/audio/${flaggedAudio.id}/flag`, {
+    await app.request(`/api/audio/${dailyFirstAid}/flag`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie },
       body: JSON.stringify({ reason: 'mispronounced' }),
     })
   ).json();
-  assert.equal(flagRes.excludedAttempts, 1);
-  assert.equal(flagRes.revertedRating, true);
-  assert.equal(Math.round(flagRes.profile.rating), Math.round(startRating));
+  assert.equal(flagRes.excludedAttempts, 0);
+  assert.equal(flagRes.revertedRating, false);
 
-  // Complete remaining 14 daily words cleanly
   for (let i = 1; i < dailyIds.length; i++) {
     const wid = dailyIds[i];
     const hw = db.prepare(`SELECT headword FROM words WHERE id = ?`).get(wid).headword;
@@ -243,11 +267,12 @@ test('flagging audio reverts attempt, skips retype, and excludes word from Daily
     })
   ).json();
   assert.equal(done.ok, true);
-  assert.equal(done.total, 14);
+  assert.equal(done.total, 15);
   assert.equal(done.correct, 14);
-  assert.equal(done.maxScore, 4900);
-  assert.equal(done.score, 4900);
-  assert.equal(done.results[0], null);
+  assert.equal(done.maxScore, 5000);
+  // 4,500 - 100 (warmup #1 miss) = 4,400 (no +500 perfect bonus!)
+  assert.equal(done.score, 4400);
+  assert.equal(done.results[0], false);
 });
 
 test('selector respects effective live rating once emp_distinct_users >= threshold', () => {

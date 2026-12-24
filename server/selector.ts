@@ -54,6 +54,24 @@ function hasExactClozeMatch(
   return new RegExp(`\\b${escapeRegExp(hw)}\\b`, 'i').test(ex);
 }
 
+function hasCompoundLeakInDefinition(headword: string, definition: string | null | undefined): boolean {
+  if (!definition) return false;
+  const hw = headword.toLowerCase();
+  if (hw.length < 8 || /[^a-z]/.test(hw)) return false;
+  const def = definition.toLowerCase();
+  const SKIP = new Set(['able', 'ible', 'tion', 'sion', 'ment', 'ness', 'less', 'like', 'some', 'more', 'most', 'very', 'from', 'with', 'into', 'over', 'back', 'self', 'part', 'form', 'make', 'made', 'well', 'high', 'long', 'time', 'work', 'good', 'have', 'that', 'this', 'only', 'also', 'when', 'than', 'then', 'used', 'both', 'each']);
+  // Check exact 2-word compound splits (e.g. arrowhead -> arrow + head, bodybuilder -> body + builder)
+  for (let i = 4; i <= hw.length - 4; i++) {
+    const left = hw.slice(0, i);
+    const right = hw.slice(i);
+    if (SKIP.has(left) || SKIP.has(right)) continue;
+    const leftRe = new RegExp(`\\b${escapeRegExp(left)}(?:s|es)?\\b`, 'i');
+    const rightRe = new RegExp(`\\b${escapeRegExp(right)}(?:s|es)?\\b`, 'i');
+    if (leftRe.test(def) || rightRe.test(def)) return true;
+  }
+  return false;
+}
+
 export function getDailyWordIds(dateStr = getTodayUtcDate()): number[] {
   const db = getDb();
   const cached = db
@@ -64,8 +82,8 @@ export function getDailyWordIds(dateStr = getTodayUtcDate()): number[] {
     if (Array.isArray(ids) && ids.length === DAILY_TOTAL) return ids;
   }
 
-  // Deterministic 15-word escalating ramp: 5 rungs x 3 words (warmup -> common -> tricky -> hard -> boss)
-  const rng = seededRng(`spell.favet.net:daily15:${dateStr}`);
+  // Deterministic 15-word escalating ramp: 5 rungs x 3 words of REAL orthographic traps (T4 -> T10)
+  const rng = seededRng(`spell.favet.net:daily15v2:${dateStr}`);
   const pickedIds: number[] = [];
   const used = new Set<number>();
 
@@ -102,11 +120,14 @@ export function getDailyWordIds(dateStr = getTodayUtcDate()): number[] {
              strict
                ? `AND w.word_form_type = 'stem'
                   AND w.ipa_us IS NOT NULL AND w.ipa_us != ''
-                  AND w.cloze_sentence IS NOT NULL AND w.cloze_sentence != ''
                   AND TRIM(w.definition) NOT LIKE '%:'
                   AND EXISTS (
                     SELECT 1 FROM audio_assets a
                     WHERE a.word_id = w.id AND a.status = 'active' AND a.flag_votes = 0
+                  )
+                  AND EXISTS (
+                    SELECT 1 FROM word_patterns wp
+                    WHERE wp.word_id = w.id AND wp.pattern_id != 'schwa_ar_er_or'
                   )`
                : ''
            }
@@ -122,8 +143,11 @@ export function getDailyWordIds(dateStr = getTodayUtcDate()): number[] {
     return raw.filter((r) => {
       const variants = safeJsonParse<string[]>(r.accepted_variants_json, []);
       if (!maskWordInText(r.headword, r.definition, variants)) return false;
-      if (!maskWordInText(r.headword, r.cloze_sentence, variants)) return false;
-      if (!hasExactClozeMatch(r.headword, r.example_sentence, r.cloze_sentence)) return false;
+      if (hasCompoundLeakInDefinition(r.headword, r.definition)) return false;
+      // Avoid words whose cloze sentence blanks out a different inflection than the spoken headword
+      if (r.cloze_sentence && !hasExactClozeMatch(r.headword, r.example_sentence, r.cloze_sentence)) {
+        return false;
+      }
       return true;
     });
   };

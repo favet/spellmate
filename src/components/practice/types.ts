@@ -1,4 +1,4 @@
-import type { AudioSource } from '../../../shared/types';
+import type { AudioSource, DiffSegment } from '../../../shared/types';
 
 export interface SessionLogItem {
   wordId: number;
@@ -6,6 +6,8 @@ export interface SessionLogItem {
   audioUrl: string;
   audioSource: AudioSource;
   headword: string;
+  submittedText?: string;
+  diff?: DiffSegment[];
   isCorrect: boolean;
   flagged: boolean;
   dailyBand?: 1 | 2 | 3 | 4 | 5;

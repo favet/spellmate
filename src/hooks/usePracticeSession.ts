@@ -438,11 +438,31 @@ export function usePracticeSession({
         const res = await api.flagAudio(aid, reason);
         setFlaggedAudioIds((prev) => new Set(prev).add(aid));
         if (res.profile) onProfileChange(res.profile);
+
+        // In Daily mode, flagging reports bad audio for review WITHOUT voiding score or skipping the word.
+        if (mode === 'daily') {
+          setSessionLog((log) =>
+            log.map((item) => (item.audioId === aid ? { ...item, flagged: true } : item)),
+          );
+          if (isCurrentWord && current && aid === current.audio.id) {
+            if (!result && res.nextClip) {
+              const updated = { ...current, audio: res.nextClip, candidateCount: res.remainingCount };
+              setQueue((q) => [updated, ...q.slice(1)]);
+              setFlagNotice('reported audio — rotated clip');
+              audio.play(res.nextClip.url, false, playbackRate);
+            } else {
+              setFlagNotice('reported audio for review');
+            }
+            inputRef.current?.focus();
+          }
+          return;
+        }
+
         setLastCorrectFeedback((prev) =>
           prev && prev.audioId === aid ? { ...prev, flagged: true } : prev,
         );
 
-        // Exclude flagged word from session/daily tallies (pure state updates outside setter!)
+        // Practice modes: exclude flagged word from session tallies (pure state updates outside setter!)
         const hitIdx = sessionLog.findIndex((item) => item.audioId === aid);
         const hit = hitIdx >= 0 ? sessionLog[hitIdx] : undefined;
         if (hit && !hit.flagged) {
@@ -451,11 +471,6 @@ export function usePracticeSession({
             correct: Math.max(0, s.correct - (hit.isCorrect ? 1 : 0)),
             total: Math.max(0, s.total - 1),
           }));
-          if (mode === 'daily') {
-            const pts = hit.dailyPoints ?? getDailyPointsForIndex(hitIdx);
-            setDailyResults((prev) => prev.map((v, i) => (i === hitIdx ? null : v)));
-            if (hit.isCorrect) setDailyScore((sc) => Math.max(0, sc - pts));
-          }
           setSessionLog((log) =>
             log.map((item) => (item.audioId === aid ? { ...item, flagged: true } : item)),
           );
@@ -476,14 +491,8 @@ export function usePracticeSession({
             setFlagNotice(`flagged (${reason.replace(/_/g, ' ')}) — rotated clip`);
             audio.play(res.nextClip.url, false, playbackRate);
           } else {
-            // No backup clip available: skip the word completely without counting it.
             setFlagNotice(`flagged (${reason.replace(/_/g, ' ')}) — skipped`);
-            const nextStep = sessionStep + 1;
-            if (mode === 'daily') {
-              setDailyResults((prev) => [...prev, null]);
-              setSessionStep(nextStep);
-            }
-            await advanceNext(mode === 'daily' ? nextStep : undefined);
+            await advanceNext();
             return;
           }
           inputRef.current?.focus();
@@ -599,6 +608,8 @@ export function usePracticeSession({
             audioUrl: current.audio.url,
             audioSource: current.audio.source,
             headword: res.reveal.headword,
+            submittedText: gaveUp ? '' : typed.trim(),
+            diff: res.diff,
             isCorrect: res.isCorrect,
             flagged: flaggedAudioIds.has(current.audio.id),
             dailyBand: current.dailyBand,

@@ -38,11 +38,13 @@ audioRoutes.post('/api/audio/:id/flag', async (c) => {
     db.prepare(`UPDATE audio_assets SET flag_votes = ?, status = ? WHERE id = ?`).run(newVotes, status, assetId);
   }
 
-  // Exclude any graded attempts by this user that were scored using the flagged audio clip.
+  // Exclude graded PRACTICE attempts scored with the flagged audio clip.
+  // In Daily mode, record the flag for review without voiding score or reverting rating (anti-cheat!).
   const affectedAttempts = db
     .prepare(
       `SELECT id FROM attempts
-       WHERE profile_id = ? AND audio_asset_id = ? AND is_retype_correction = 0 AND is_typo_override = 0
+       WHERE profile_id = ? AND audio_asset_id = ? AND mode != 'daily'
+         AND is_retype_correction = 0 AND is_typo_override = 0
        ORDER BY id DESC`,
     )
     .all(profile.id, assetId) as Array<{ id: number }>;
@@ -50,7 +52,7 @@ audioRoutes.post('/api/audio/:id/flag', async (c) => {
   let excludedAttempts = 0;
   let revertedRating = false;
   for (const att of affectedAttempts) {
-    const out = excludeAttempt(profile.id, att.id, { allowDaily: true });
+    const out = excludeAttempt(profile.id, att.id, { allowDaily: false });
     if (out.ok && !out.alreadyExcluded) {
       excludedAttempts += 1;
       if (out.revertedRating) revertedRating = true;

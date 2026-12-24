@@ -72,7 +72,7 @@ export function SessionSummary({
       : sessionLog.map((i) => (i.flagged ? null : i.isCorrect));
 
   const countedCorrect = effectiveResults.filter((r) => r === true).length;
-  const countedTotal = effectiveResults.filter((r) => r !== null).length;
+  const countedTotal = isDaily ? effectiveResults.length : effectiveResults.filter((r) => r !== null).length;
   const acc = countedTotal > 0 ? Math.round((countedCorrect / countedTotal) * 100) : 0;
   const delta = Math.round(profile.rating - sessionStats.startRating);
   const missedWords = sessionLog.filter((i) => !i.isCorrect && !i.flagged).map((i) => i.headword);
@@ -184,37 +184,41 @@ export function SessionSummary({
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
                     {items.map((item, idx) => {
-                      const state = effectiveResults[start + idx];
-                      const style = item.flagged || state === null
-                        ? 'border-[#343843] bg-[#22252d]/60 text-[#6e7380] line-through'
-                        : item.isCorrect
-                          ? 'border-[#68c29e]/35 bg-[#68c29e]/10 text-[#89d6b6]'
-                          : 'border-[#d96b6b]/35 bg-[#d96b6b]/10 text-[#e69090]';
+                      const style = item.isCorrect
+                        ? 'border-[#68c29e]/35 bg-[#68c29e]/10 text-[#89d6b6]'
+                        : 'border-[#d96b6b]/35 bg-[#d96b6b]/10 text-[#e69090]';
                       return (
                         <div
                           key={`${item.wordId}-${idx}`}
-                          className={`flex items-center justify-between gap-1 rounded-[4px] border px-2 py-1 text-[11px] ${style}`}
+                          className={`flex flex-col gap-0.5 rounded-[4px] border px-2 py-1.5 text-[11px] ${style}`}
                         >
-                          <button
-                            type="button"
-                            onClick={() => onReplayUrl(item.audioUrl)}
-                            title="replay audio"
-                            className="truncate text-left hover:underline"
-                          >
-                            {item.headword}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={item.flagged}
-                            onClick={() => onFlagAudio(item.audioId, 'bad_pronunciation', false)}
-                            title={item.flagged ? 'flagged (excluded)' : 'flag bad audio (excludes from score)'}
-                            aria-label={`Flag ${item.headword}`}
-                            className={`shrink-0 opacity-45 transition hover:opacity-100 ${
-                              item.flagged ? 'text-[#6e7380]' : 'hover:text-[#d96b6b]'
-                            }`}
-                          >
-                            <Flag size={10} />
-                          </button>
+                          <div className="flex items-center justify-between gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onReplayUrl(item.audioUrl)}
+                              title="replay audio"
+                              className="truncate text-left font-medium hover:underline"
+                            >
+                              {item.headword}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={item.flagged}
+                              onClick={() => onFlagAudio(item.audioId, 'bad_pronunciation', false)}
+                              title={item.flagged ? 'reported for review' : 'report bad audio for future dailies'}
+                              aria-label={`Flag ${item.headword}`}
+                              className={`shrink-0 opacity-45 transition hover:opacity-100 ${
+                                item.flagged ? 'text-[#d9a441]' : 'hover:text-[#d96b6b]'
+                              }`}
+                            >
+                              <Flag size={10} />
+                            </button>
+                          </div>
+                          {!item.isCorrect && (
+                            <span className="truncate font-mono text-[9px] text-[#a7abb6]">
+                              {item.submittedText ? `you: ${item.submittedText}` : 'revealed'}
+                            </span>
+                          )}
                         </div>
                       );
                     })}
@@ -240,6 +244,11 @@ export function SessionSummary({
                     <span className={`truncate ${item.flagged ? 'text-[#6e7380] line-through' : 'text-[#d8dadf]'}`}>
                       {item.headword}
                     </span>
+                    {!item.isCorrect && !item.flagged && (
+                      <span className="shrink-0 font-mono text-[10px] text-[#d96b6b]/85">
+                        ({item.submittedText ? item.submittedText : 'revealed'})
+                      </span>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
                     <button

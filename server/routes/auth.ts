@@ -283,31 +283,20 @@ authRoutes.post('/api/daily/complete', (c) => {
   const dayStartMs = Date.parse(`${dailyDate}T00:00:00.000Z`);
   const dayEndMs = dayStartMs + 86_400_000;
   const placeholders = dailyIds.map(() => '?').join(', ');
-  // Exclude flagged/overridden attempts so broken audio clips never count against Daily score or block completion.
-  const flaggedWordRows = db
-    .prepare(
-      `SELECT DISTINCT a.word_id
-       FROM audio_flags f
-       JOIN audio_assets a ON a.id = f.audio_asset_id
-       WHERE f.profile_id = ? AND a.word_id IN (${placeholders})`,
-    )
-    .all(me.id, ...dailyIds) as Array<{ word_id: number }>;
-  const flaggedWordIds = new Set(flaggedWordRows.map((r) => r.word_id));
-
+  // Score strictly on each word's FIRST daily attempt — flags report bad audio for future Dailies
+  // but never void/skip words from today's scored run (anti-cheat!).
   const rows = db
     .prepare(
-      `SELECT a.word_id, a.is_correct, a.recall_latency_ms, a.active_typing_ms, a.created_at
-       FROM attempts a
-       LEFT JOIN audio_flags f ON f.audio_asset_id = a.audio_asset_id AND f.profile_id = a.profile_id
-       WHERE a.profile_id = ?
-         AND a.mode = 'daily'
-         AND a.is_retype_correction = 0
-         AND a.is_typo_override = 0
-         AND f.audio_asset_id IS NULL
-         AND a.created_at >= ?
-         AND a.created_at < ?
-         AND a.word_id IN (${placeholders})
-       ORDER BY a.id ASC`,
+      `SELECT word_id, is_correct, recall_latency_ms, active_typing_ms, created_at
+       FROM attempts
+       WHERE profile_id = ?
+         AND mode = 'daily'
+         AND is_retype_correction = 0
+         AND is_typo_override = 0
+         AND created_at >= ?
+         AND created_at < ?
+         AND word_id IN (${placeholders})
+       ORDER BY id ASC`,
     )
     .all(me.id, dayStartMs, dayEndMs, ...dailyIds) as Array<{
     word_id: number;
@@ -317,7 +306,6 @@ authRoutes.post('/api/daily/complete', (c) => {
     created_at: number;
   }>;
 
-  // Use each word's FIRST unflagged daily attempt so retries can't improve the recorded score
   const firstByWord = new Map<number, (typeof rows)[number]>();
   for (const r of rows) {
     if (!firstByWord.has(r.word_id)) {
@@ -326,47 +314,37 @@ authRoutes.post('/api/daily/complete', (c) => {
   }
 
   const expectedCount = Math.min(DAILY_TOTAL, dailyIds.length);
-  let resolvedCount = 0;
-  for (let i = 0; i < expectedCount; i++) {
-    const wid = dailyIds[i];
-    if (firstByWord.has(wid) || flaggedWordIds.has(wid)) resolvedCount += 1;
-  }
-  if (resolvedCount < expectedCount) {
+  if (firstByWord.size < expectedCount) {
     return c.json(
-      { error: `Daily challenge incomplete (${resolvedCount}/${expectedCount} words recorded).` },
+      { error: `Daily challenge incomplete (${firstByWord.size}/${expectedCount} words recorded).` },
       400,
     );
   }
 
   const results: Array<boolean | null> = [];
-  let countedTotal = 0;
-  let maxPossibleScore = 0;
   let correct = 0;
   let score = 0;
   let elapsedMs = 0;
   let minTs = Infinity;
   let maxTs = 0;
   for (let i = 0; i < expectedCount; i++) {
-    const wid = dailyIds[i];
-    const r = firstByWord.get(wid);
+    const r = firstByWord.get(dailyIds[i]);
     const pts = getDailyPointsForIndex(i);
-    if (!r) {
-      // Audio-flagged voided word: neither penalizes score nor counts as a miss.
-      results.push(null);
-      continue;
-    }
-    countedTotal += 1;
-    maxPossibleScore += pts;
-    const ok = r.is_correct === 1;
+    const ok = r?.is_correct === 1;
     results.push(ok);
     if (ok) {
       correct += 1;
       score += pts;
     }
-    elapsedMs += Math.max(0, Number(r.recall_latency_ms ?? 0)) + Math.max(0, Number(r.active_typing_ms ?? 0));
-    minTs = Math.min(minTs, Number(r.created_at));
-    maxTs = Math.max(maxTs, Number(r.created_at));
+    if (r) {
+      elapsedMs += Math.max(0, Number(r.recall_latency_ms ?? 0)) + Math.max(0, Number(r.active_typing_ms ?? 0));
+      minTs = Math.min(minTs, Number(r.created_at));
+      maxTs = Math.max(maxTs, Number(r.created_at));
+    }
   }
+  const countedTotal = expectedCount;
+  let maxPossibleScore = 0;
+  for (let i = 0; i < expectedCount; i++) maxPossibleScore += getDailyPointsForIndex(i);
   if (countedTotal > 0 && correct === countedTotal) {
     score += DAILY_PERFECT_BONUS;
   }

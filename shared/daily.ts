@@ -12,10 +12,10 @@ export interface DailyBandDef {
 }
 
 export const DAILY_BANDS: DailyBandDef[] = [
-  { band: 1, label: 'warmup', count: 3, points: 100, tiers: [1, 2, 3] },
-  { band: 2, label: 'common', count: 3, points: 200, tiers: [4, 5], preferCommonMisspelling: true },
-  { band: 3, label: 'tricky', count: 3, points: 300, tiers: [6, 7], preferCommonMisspelling: true },
-  { band: 4, label: 'hard', count: 3, points: 400, tiers: [8, 9] },
+  { band: 1, label: 'warmup', count: 3, points: 100, tiers: [4, 5], preferCommonMisspelling: true },
+  { band: 2, label: 'common', count: 3, points: 200, tiers: [6], preferCommonMisspelling: true },
+  { band: 3, label: 'tricky', count: 3, points: 300, tiers: [7, 8], preferCommonMisspelling: true },
+  { band: 4, label: 'hard', count: 3, points: 400, tiers: [9] },
   { band: 5, label: 'boss', count: 3, points: 500, tiers: [10] },
 ];
 

@@ -244,10 +244,10 @@ export function PracticeView({
           {s.replays > 0 && <span className="tabular-nums text-[#464a55]">· {s.replays}× played</span>}
         </div>
 
-        {/* Automatic non-spoiler context */}
+        {/* Automatic non-spoiler context: prefer clean definition over blanked sentences (except homophones) */}
         {s.current && !s.result && profile.prefs.showContext !== false && (
           <div className="mt-5 max-w-lg space-y-1 text-center font-sans text-xs leading-relaxed">
-            {s.current.contextSentence ? (
+            {s.current.isHomophone && s.current.contextSentence ? (
               <p className="text-[#9ba0ad]">
                 {s.current.pos && (
                   <span className="mr-1.5 font-mono text-[10px] text-[#6e7380]">{s.current.pos}</span>
