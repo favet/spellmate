@@ -343,6 +343,7 @@ export function PracticeView({
               onChange={s.handleInputChange}
               onBlur={handleInputBlur}
               disabled={s.submitting}
+              readOnly={Boolean(s.result && !s.retypeMode)}
               placeholder={s.retypeMode ? s.result?.reveal.headword : ''}
               autoFocus
               autoComplete="off"
@@ -355,7 +356,9 @@ export function PracticeView({
                 s.retypeError
                   ? 'border-[#d96b6b] text-[#d96b6b]'
                   : s.result && !s.retypeMode
-                    ? 'border-[#68c29e]/55 text-[#68c29e]'
+                    ? s.result.isCorrect
+                      ? 'border-[#68c29e]/55 text-[#68c29e]'
+                      : 'border-[#d96b6b]/55 text-[#d96b6b]/85 line-through decoration-[#d96b6b]/50'
                     : s.retypeMode
                       ? 'border-[#d9a441] text-[#d8dadf]'
                       : s.flashOkTick > 0 && !s.typed

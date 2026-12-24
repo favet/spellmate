@@ -112,40 +112,34 @@ export function RevealPanel({
   );
 
   return (
-    <div className="animate-in mt-5 w-full max-w-md space-y-2.5 text-center">
-      <div className="flex flex-wrap items-center justify-center gap-y-1 text-lg tracking-wide">
-        {result.diff.map((seg, i) => {
-          if (seg.type === 'equal') {
-            return (
-              <span key={i} className="whitespace-pre text-[#9ba0ad]">
-                {seg.text}
-              </span>
-            );
-          }
-          if (seg.type === 'delete') {
-            return (
-              <span key={i} className="whitespace-pre bg-[#68c29e]/18 px-0.5 text-[#68c29e]" title="expected">
-                {seg.text}
-              </span>
-            );
-          }
-          if (seg.type === 'transpose') {
-            return (
-              <span
-                key={i}
-                className="whitespace-pre bg-[#d9a441]/18 px-0.5 text-[#d9a441] underline decoration-dotted"
-                title="swapped"
-              >
-                {seg.text}
-              </span>
-            );
-          }
-          return (
-            <span key={i} className="whitespace-pre bg-[#d96b6b]/20 px-0.5 text-[#d96b6b] line-through" title="wrong">
-              {seg.text}
-            </span>
-          );
-        })}
+    <div className="animate-in mt-5 w-full max-w-md space-y-3 text-center">
+      {/* Clean, unbroken correct spelling — never mash strikethroughs between letters */}
+      <div className="flex flex-col items-center gap-1">
+        <div className="text-2xl font-medium tracking-wide text-[#68c29e] sm:text-3xl">
+          {result.reveal.headword}
+        </div>
+        {result.diff.some((d) => d.type !== 'equal') && (
+          <div className="flex flex-wrap items-center justify-center gap-x-1 font-mono text-[11px] text-[#6e7380]">
+            <span>missed:</span>
+            {result.diff
+              .filter((d) => d.type !== 'equal')
+              .slice(0, 6)
+              .map((seg, i) => (
+                <span
+                  key={i}
+                  className={
+                    seg.type === 'delete'
+                      ? 'rounded-[2px] bg-[#68c29e]/15 px-1 text-[#68c29e]'
+                      : seg.type === 'transpose'
+                        ? 'rounded-[2px] bg-[#d9a441]/15 px-1 text-[#d9a441]'
+                        : 'rounded-[2px] bg-[#d96b6b]/15 px-1 text-[#d96b6b] line-through'
+                  }
+                >
+                  {seg.text}
+                </span>
+              ))}
+          </div>
+        )}
       </div>
 
       <div className="tabular-nums flex flex-wrap items-center justify-center gap-x-2 text-[11px] text-[#6e7380]">

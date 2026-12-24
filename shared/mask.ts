@@ -225,6 +225,7 @@ export function maskWordInText(
     /^(?:in\s+(?:an?|the)\s+)?________\s+manner[.,;:\s]*$/i,
     FORM_OF_STUB_RE,
     /^(?:of(?:,\s*|\s+or\s+|\s+and\s+|\s+)|relating\s+to|pertaining\s+to|derived\s+from|associated\s+with|connected\s+(?:to|with)|characterized\s+by|characterised\s+by|possessing|exhibiting|providing|resembling|like|related\s+to|referring\s+to)(?:[\s,]+(?:or|and|relating\s+to|pertaining\s+to|derived\s+from|associated\s+with|connected\s+with|of))*\s+(?:an?\s+|the\s+)?________[.,;:\s]*$/i,
+    /^(?:able|capable|possible|impossible|likely|unlikely|easy|hard|difficult|ready|suitable|intended|meant|used|fit|made)\s+to\s+(?:be\s+)?________(?:\s*\([^)]*\))?[.,;:\s]*$/i,
     /^(?:one\s+who|someone\s+who|something\s+that|that\s+which|a\s+person\s+who)\s+________[.,;:\s]*$/i,
     /^(?:most|more|less|least)\s+________[.,;:\s]*$/i,
     /^(?:a|an|the)\s+________[.,;:\s]*$/i,

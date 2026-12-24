@@ -112,6 +112,7 @@ test('maskWordInText masks exact words, inflections, stems, smart quotes, and va
   assert.equal(maskWordInText('financial', 'Related to finance.'), null);
   assert.equal(maskWordInText('oxford', 'Alternative letter-case form of Oxford (cloth)'), null);
   assert.equal(maskWordInText('exam', 'Clipping of examination, especially when meaning "test".'), null);
+  assert.equal(maskWordInText('comparable', 'Able to be compared (to).'), null);
   assert.equal(maskWordInText('separate', 'Forming or viewed as a unit apart or by itself.'), 'Forming or viewed as a unit apart or by itself.');
 });
 
