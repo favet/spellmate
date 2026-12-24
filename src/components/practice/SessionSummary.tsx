@@ -169,34 +169,38 @@ export function SessionSummary({
           </div>
         </div>
 
-        {/* Clean grouped 5-rung grid for effortless screenshots */}
+        {/* Symmetrical 5x3 grid (uniform tile height regardless of misses) */}
         {isDaily && sessionLog.length > 0 ? (
-          <div className="mt-5 space-y-2.5">
-            {DAILY_BANDS.map((b, bi) => {
-              const start = bi * 3;
-              const items = sessionLog.slice(start, start + b.count);
-              if (items.length === 0) return null;
-              return (
-                <div key={b.band} className="grid grid-cols-[72px_1fr] items-center gap-2">
-                  <div className="flex items-baseline gap-1.5 font-mono text-[10px]">
-                    <span className="text-[#8e93a0]">{b.label}</span>
-                    <span className="text-[#4e5360]">{b.points}</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {items.map((item, idx) => {
-                      const style = item.isCorrect
-                        ? 'border-[#68c29e]/35 bg-[#68c29e]/10 text-[#89d6b6]'
-                        : 'border-[#d96b6b]/35 bg-[#d96b6b]/10 text-[#e69090]';
-                      return (
-                        <div
-                          key={`${item.wordId}-${idx}`}
-                          className={`flex flex-col gap-0.5 rounded-[4px] border px-2 py-1.5 text-[11px] ${style}`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
+          <>
+            <div className="mt-5 space-y-2">
+              {DAILY_BANDS.map((b, bi) => {
+                const start = bi * 3;
+                const items = sessionLog.slice(start, start + b.count);
+                if (items.length === 0) return null;
+                return (
+                  <div key={b.band} className="grid grid-cols-[72px_1fr] items-center gap-2">
+                    <div className="flex items-baseline gap-1.5 font-mono text-[10px]">
+                      <span className="text-[#8e93a0]">{b.label}</span>
+                      <span className="text-[#4e5360]">{b.points}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {items.map((item, idx) => {
+                        const style = item.isCorrect
+                          ? 'border-[#68c29e]/35 bg-[#68c29e]/10 text-[#89d6b6]'
+                          : 'border-[#d96b6b]/40 bg-[#d96b6b]/12 text-[#e69090]';
+                        return (
+                          <div
+                            key={`${item.wordId}-${idx}`}
+                            className={`flex h-8 items-center justify-between gap-1 rounded-[4px] border px-2 text-[11px] ${style}`}
+                          >
                             <button
                               type="button"
                               onClick={() => onReplayUrl(item.audioUrl)}
-                              title="replay audio"
+                              title={
+                                item.isCorrect
+                                  ? 'replay audio'
+                                  : `${item.headword} (you: ${item.submittedText || 'revealed'})`
+                              }
                               className="truncate text-left font-medium hover:underline"
                             >
                               {item.headword}
@@ -214,19 +218,33 @@ export function SessionSummary({
                               <Flag size={10} />
                             </button>
                           </div>
-                          {!item.isCorrect && (
-                            <span className="truncate font-mono text-[9px] text-[#a7abb6]">
-                              {item.submittedText ? `you: ${item.submittedText}` : 'revealed'}
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+
+            {sessionLog.some((i) => !i.isCorrect) && (
+              <div className="mt-4 space-y-1 border-t border-[#252830] pt-3">
+                {sessionLog
+                  .filter((i) => !i.isCorrect)
+                  .map((item, idx) => (
+                    <div
+                      key={`${item.wordId}-miss-${idx}`}
+                      className="flex items-baseline justify-between gap-3 font-mono text-[11px]"
+                    >
+                      <span className="text-[#d96b6b] line-through decoration-[#d96b6b]/55">
+                        {item.submittedText || 'revealed'}
+                      </span>
+                      <span className="text-[#464a55]">→</span>
+                      <span className="text-[#68c29e]">{item.headword}</span>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </>
         ) : (
           sessionLog.length > 0 && (
             <div className="mt-5 max-h-72 space-y-1 overflow-y-auto pr-1">
