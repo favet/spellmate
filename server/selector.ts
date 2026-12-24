@@ -119,7 +119,7 @@ export function getDailyWordIds(dateStr = getTodayUtcDate()): number[] {
            ${
              strict
                ? `AND w.word_form_type = 'stem'
-                  AND w.ipa_us LIKE '/%/'
+                  AND w.ipa_us IS NOT NULL AND w.ipa_us != ''
                   AND TRIM(w.definition) NOT LIKE '%:'
                   AND EXISTS (
                     SELECT 1 FROM audio_assets a
@@ -153,16 +153,17 @@ export function getDailyWordIds(dateStr = getTodayUtcDate()): number[] {
   };
 
   for (const band of DAILY_BANDS) {
-    let pool = queryBand(band.tiers, 3.0, 0.55, true, Boolean(band.preferCommonMisspelling), true).filter(
+    // Do NOT block obscure/hard words by high Zipf floor — keep only broken-clue/flag/low-quality guards.
+    let pool = queryBand(band.tiers, 0, 0.45, true, Boolean(band.preferCommonMisspelling), true).filter(
       (r) => !used.has(r.id),
     );
     if (pool.length < band.count) {
-      pool = queryBand(band.tiers, 2.5, 0.45, true, Boolean(band.preferCommonMisspelling), true).filter(
+      pool = queryBand(band.tiers, 0, 0.35, true, Boolean(band.preferCommonMisspelling), true).filter(
         (r) => !used.has(r.id),
       );
     }
     if (pool.length < band.count) {
-      pool = queryBand(band.tiers, 2.0, 0.55, true, Boolean(band.preferCommonMisspelling), false).filter(
+      pool = queryBand(band.tiers, 0, 0.40, true, Boolean(band.preferCommonMisspelling), false).filter(
         (r) => !used.has(r.id),
       );
     }
