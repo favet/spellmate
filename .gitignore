@@ -1,0 +1,23 @@
+# Dependencies & builds
+node_modules/
+dist/
+dist-server/
+
+# Runtime data & local environments
+data/
+.venv/
+__pycache__/
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+
+# Logs & env files
+*.log
+*.log.old
+.env
+.env.*
+
+# OS
+.DS_Store
+Thumbs.db

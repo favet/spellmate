@@ -1,0 +1,300 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Hono } from 'hono';
+
+// Isolate tests completely from data/spellmate.db
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'spellmate-test-'));
+const tmpDbPath = path.join(tmpDir, 'test.db');
+process.env.SPELLMATE_DB_PATH = tmpDbPath;
+
+const { getDb, safeJsonParse } = await import('../dist-server/server/db.js');
+const { ensureProfile } = await import('../dist-server/server/profiles.js');
+const { getDailyWordIds, pickNextWord, getTodayUtcDate } = await import('../dist-server/server/selector.js');
+const { sessionRoutes } = await import('../dist-server/server/routes/session.js');
+const { authRoutes } = await import('../dist-server/server/routes/auth.js');
+const { getStatsOverview } = await import('../dist-server/server/stats.js');
+const { COLD_WORD_RD, MIN_USERS_FOR_LIVE_WORD_RATING } = await import('../dist-server/shared/rating.js');
+
+const app = new Hono();
+app.route('/', authRoutes);
+app.route('/', sessionRoutes);
+
+test.after(() => {
+  try {
+    getDb().close();
+  } catch {
+    // ignore
+  }
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+function insertWord(opts) {
+  const db = getDb();
+  const res = db
+    .prepare(
+      `INSERT INTO words(
+        headword, normalized, pos, definition, ipa_us, surface_origin,
+        wordfreq_zipf, prior_rating, rating, rd, quality_score,
+        emp_distinct_users, status, created_at
+      ) VALUES(?, ?, 'noun', ?, '/tɛst/', 'Latin', ?, ?, ?, ?, ?, ?, 'active', ?)`,
+    )
+    .run(
+      opts.word,
+      opts.word.toLowerCase(),
+      opts.definition ?? `Meaning of ${opts.word}`,
+      opts.zipf ?? 4.0,
+      opts.priorRating ?? 1500,
+      opts.rating ?? opts.priorRating ?? 1500,
+      opts.rd ?? COLD_WORD_RD,
+      opts.quality ?? 0.85,
+      opts.distinctUsers ?? 0,
+      Date.now(),
+    );
+  const wordId = Number(res.lastInsertRowid);
+  if (opts.withAudio !== false) {
+    db.prepare(
+      `INSERT INTO audio_assets(word_id, source, license, attribution, local_path, status)
+       VALUES(?, 'kokoro_ipa', 'local', 'test', ?, 'active')`,
+    ).run(wordId, `kokoro/${opts.word.toLowerCase()}.mp3`);
+  }
+  return wordId;
+}
+
+test('safeJsonParse returns fallback on malformed or empty input', () => {
+  assert.deepEqual(safeJsonParse('{"a":1}', {}), { a: 1 });
+  assert.deepEqual(safeJsonParse('{bad', { ok: false }), { ok: false });
+  assert.deepEqual(safeJsonParse(null, ['x']), ['x']);
+});
+
+test('has_audio trigger stays in sync across audio insert, quarantine, and delete', () => {
+  const db = getDb();
+  const wid = insertWord({ word: 'triggerword', withAudio: false });
+  assert.equal(db.prepare(`SELECT has_audio FROM words WHERE id = ?`).get(wid).has_audio, 0);
+
+  const ins = db
+    .prepare(
+      `INSERT INTO audio_assets(word_id, source, license, attribution, local_path, status)
+       VALUES(?, 'wiktionary', 'cc', 'test', 'wiktionary/trigger.ogg', 'active')`,
+    )
+    .run(wid);
+  const aid = Number(ins.lastInsertRowid);
+  assert.equal(db.prepare(`SELECT has_audio FROM words WHERE id = ?`).get(wid).has_audio, 1);
+
+  db.prepare(`UPDATE audio_assets SET status = 'quarantined' WHERE id = ?`).run(aid);
+  assert.equal(db.prepare(`SELECT has_audio FROM words WHERE id = ?`).get(wid).has_audio, 0);
+
+  db.prepare(`UPDATE audio_assets SET status = 'active' WHERE id = ?`).run(aid);
+  assert.equal(db.prepare(`SELECT has_audio FROM words WHERE id = ?`).get(wid).has_audio, 1);
+
+  db.prepare(`DELETE FROM audio_assets WHERE id = ?`).run(aid);
+  assert.equal(db.prepare(`SELECT has_audio FROM words WHERE id = ?`).get(wid).has_audio, 0);
+});
+
+test('getDailyWordIds applies quality, Zipf, hyphen, and effective-rating filters', () => {
+  const db = getDb();
+  // Seed 10 clean playable words in range + bad candidates that should be skipped
+  for (let i = 0; i < 10; i++) {
+    insertWord({ word: `cleanword${String.fromCharCode(97 + i)}`, priorRating: 1500, zipf: 4.0, quality: 0.9 });
+  }
+  const hyphenId = insertWord({ word: 'well-known', priorRating: 1500, zipf: 4.5, quality: 0.9 });
+  const lowQualId = insertWord({ word: 'obscurejunk', priorRating: 1500, zipf: 1.2, quality: 0.2 });
+  const liveOutOfRangeId = insertWord({
+    word: 'liveshifted',
+    priorRating: 1500,
+    rating: 2200,
+    distinctUsers: MIN_USERS_FOR_LIVE_WORD_RATING,
+    zipf: 4.0,
+    quality: 0.9,
+  });
+
+  db.prepare(`DELETE FROM daily_challenges WHERE daily_date = '2099-01-01'`).run();
+  const ids = getDailyWordIds('2099-01-01');
+  assert.equal(ids.length, 10);
+  assert.equal(ids.includes(hyphenId), false);
+  assert.equal(ids.includes(lowQualId), false);
+  assert.equal(ids.includes(liveOutOfRangeId), false);
+});
+
+test('selector respects effective live rating once emp_distinct_users >= threshold', () => {
+  const db = getDb();
+  const liveId = insertWord({
+    word: 'calibrated',
+    priorRating: 1000,
+    rating: 1650,
+    rd: 70,
+    distinctUsers: MIN_USERS_FOR_LIVE_WORD_RATING,
+    zipf: 4.0,
+    quality: 0.9,
+  });
+  // Exclude all other words
+  const otherIds = db
+    .prepare(`SELECT id FROM words WHERE id != ?`)
+    .all(liveId)
+    .map((r) => r.id);
+  const picked = pickNextWord({
+    profileId: ensureProfile(null).id,
+    userRating: 1650,
+    userRd: 80,
+    userVolatility: 0.06,
+    includeSynth: true,
+    mode: 'placement',
+    excludeWordIds: otherIds,
+  });
+  assert.equal(picked?.word.id, liveId);
+});
+
+test('POST /api/attempt uses last_attempt_at for inactivity RD decay and cold-only rating_attempts', async () => {
+  const db = getDb();
+  const profile = ensureProfile(null);
+  const thirtyDaysAgo = Date.now() - 30 * 86_400_000;
+  // Simulate ensureProfile already refreshing last_seen_at just before submission
+  db.prepare(`UPDATE profiles SET rating = 1600, rd = 70, last_seen_at = ?, last_attempt_at = ? WHERE id = ?`).run(
+    Date.now(),
+    thirtyDaysAgo,
+    profile.id,
+  );
+  const wid = insertWord({ word: 'decaycheck', priorRating: 1550, zipf: 4.2, quality: 0.9 });
+
+  const cookie = `spellmate_pid=${profile.id}`;
+  // First (cold) attempt: inactivity decay widens RD beyond 70 before update
+  const r1 = await app.request('/api/attempt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({
+      wordId: wid,
+      submittedText: 'decaycheck',
+      mode: 'adaptive',
+      keystrokeTimingsMs: [0, 80, 'bad', -5, 160],
+    }),
+  });
+  assert.equal(r1.status, 200);
+  const j1 = await r1.json();
+  assert.equal(j1.ratingUpdated, true);
+  assert.ok(j1.newUserRd > 70, `expected decayed RD > 70, got ${j1.newUserRd}`);
+  assert.equal(db.prepare(`SELECT rating_attempts, emp_distinct_users FROM words WHERE id = ?`).get(wid).rating_attempts, 1);
+  assert.equal(db.prepare(`SELECT rating_attempts, emp_distinct_users FROM words WHERE id = ?`).get(wid).emp_distinct_users, 1);
+  assert.equal(
+    db.prepare(`SELECT attempts FROM profile_origin_stats WHERE profile_id = ?`).get(profile.id).attempts,
+    1,
+  );
+
+  // Immediate review (< 7d): rating_attempts must NOT increment
+  const r2 = await app.request('/api/attempt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({
+      wordId: wid,
+      submittedText: 'decaycheck',
+      mode: 'adaptive',
+    }),
+  });
+  const j2 = await r2.json();
+  assert.equal(j2.ratingUpdated, false);
+  assert.equal(db.prepare(`SELECT rating_attempts, emp_distinct_users FROM words WHERE id = ?`).get(wid).rating_attempts, 1);
+  assert.equal(db.prepare(`SELECT rating_attempts, emp_distinct_users FROM words WHERE id = ?`).get(wid).emp_distinct_users, 1);
+  assert.equal(
+    db.prepare(`SELECT attempts FROM profile_origin_stats WHERE profile_id = ?`).get(profile.id).attempts,
+    2,
+  );
+});
+
+test('multi-step override-typo rolls back ratings, rating_attempts, and emp_distinct_users cleanly', async () => {
+  const db = getDb();
+  const profile = ensureProfile(null);
+  const startRating = profile.rating;
+  const wid1 = insertWord({ word: 'undowordone', priorRating: 1500 });
+  const wid2 = insertWord({ word: 'undowordtwo', priorRating: 1500 });
+  const cookie = `spellmate_pid=${profile.id}`;
+
+  const submit = async (wordId, text) => {
+    const res = await app.request('/api/attempt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ wordId, submittedText: text, mode: 'adaptive' }),
+    });
+    return res.json();
+  };
+
+  const a1 = await submit(wid1, 'undowordone');
+  const a2 = await submit(wid2, 'undowordtwo');
+  assert.notEqual(Math.round(a2.newUserRating), Math.round(startRating));
+
+  // Undo newest (a2), then undo previous (a1): BOTH must revert!
+  const u2 = await (
+    await app.request(`/api/attempt/${a2.attemptId}/override-typo`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    })
+  ).json();
+  assert.equal(u2.revertedRating, true);
+
+  const u1 = await (
+    await app.request(`/api/attempt/${a1.attemptId}/override-typo`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    })
+  ).json();
+  assert.equal(u1.revertedRating, true);
+  assert.equal(Math.round(u1.profile.rating), Math.round(startRating));
+
+  assert.equal(db.prepare(`SELECT rating_attempts, emp_distinct_users FROM words WHERE id = ?`).get(wid1).rating_attempts, 0);
+  assert.equal(db.prepare(`SELECT rating_attempts, emp_distinct_users FROM words WHERE id = ?`).get(wid1).emp_distinct_users, 0);
+  assert.equal(db.prepare(`SELECT rating_attempts, emp_distinct_users FROM words WHERE id = ?`).get(wid2).rating_attempts, 0);
+  assert.equal(db.prepare(`SELECT rating_attempts, emp_distinct_users FROM words WHERE id = ?`).get(wid2).emp_distinct_users, 0);
+});
+
+test('stats trends report end-of-day rating instead of MAX', async () => {
+  const db = getDb();
+  const profile = ensureProfile(null);
+  const widWin = insertWord({ word: 'trendwin', priorRating: 1550 });
+  const widLoss = insertWord({ word: 'trendloss', priorRating: 1500 });
+  const cookie = `spellmate_pid=${profile.id}`;
+
+  await app.request('/api/attempt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ wordId: widWin, submittedText: 'trendwin', mode: 'adaptive' }),
+  });
+  const afterWin = db.prepare(`SELECT rating FROM profiles WHERE id = ?`).get(profile.id).rating;
+
+  await app.request('/api/attempt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ wordId: widLoss, submittedText: 'wrongspell', mode: 'adaptive' }),
+  });
+  const afterLoss = db.prepare(`SELECT rating FROM profiles WHERE id = ?`).get(profile.id).rating;
+  assert.ok(afterLoss < afterWin);
+
+  const overview = getStatsOverview(profile.id);
+  assert.equal(overview.trends.length, 1);
+  assert.equal(overview.trends[0].rating, Math.round(afterLoss));
+});
+
+test('daily/complete ignores attempts before UTC midnight', async () => {
+  const db = getDb();
+  const profile = ensureProfile(null);
+  const dailyDate = getTodayUtcDate();
+  const dayStartMs = Date.parse(`${dailyDate}T00:00:00.000Z`);
+  const dailyIds = getDailyWordIds(dailyDate);
+  const cookie = `spellmate_pid=${profile.id}`;
+
+  // Insert one attempt 30 minutes before UTC midnight for each daily word
+  const ins = db.prepare(
+    `INSERT INTO attempts(
+       profile_id, word_id, mode, input_device, submitted_text, is_correct,
+       error_type, diff_json, span_results_json, created_at
+     ) VALUES(?, ?, 'daily', 'keyboard', 'x', 1, 'none', '[]', '[]', ?)`,
+  );
+  for (const wid of dailyIds) {
+    ins.run(profile.id, wid, dayStartMs - 30 * 60_000);
+  }
+
+  const res = await app.request('/api/daily/complete', {
+    method: 'POST',
+    headers: { Cookie: cookie },
+  });
+  assert.equal(res.status, 400);
+});

@@ -1,0 +1,16 @@
+import type { AudioSource } from '../../../shared/types';
+
+export interface SessionLogItem {
+  wordId: number;
+  audioId: number;
+  audioUrl: string;
+  audioSource: AudioSource;
+  headword: string;
+  isCorrect: boolean;
+  flagged: boolean;
+}
+
+export function formatDurationSec(ms: number): string {
+  const s = ms / 1000;
+  return s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${s.toFixed(1)}s`;
+}
