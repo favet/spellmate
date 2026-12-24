@@ -123,6 +123,43 @@ test('getDailyWordIds builds a 15-word escalating ramp and applies quality filte
   assert.ok(ratings[0] < ratings[ratings.length - 1], `expected ramp ${ratings[0]} < ${ratings[ratings.length - 1]}`);
 });
 
+test('getDailyWordIds strict mode rejects flagged audio, truncated defs, form-of defs, and inflected clozes', () => {
+  const db = getDb();
+  const goodIds = [];
+  for (let band = 1; band <= 5; band++) {
+    const tier = band * 2;
+    for (let j = 0; j < 3; j++) {
+      const hw = `strictword${band}${String.fromCharCode(97 + j)}`;
+      const wid = insertWord({ word: hw, priorRating: 1100 + band * 150 + j * 10, zipf: 4.0, quality: 0.9 });
+      db.prepare(
+        `UPDATE words SET difficulty_tier = ?, example_sentence = ?, cloze_sentence = ? WHERE id = ?`,
+      ).run(tier, `Use ${hw} clearly in context.`, `Use ________ clearly in context.`, wid);
+      goodIds.push(wid);
+    }
+  }
+
+  const badFlagged = insertWord({ word: 'badflagged', priorRating: 1250, zipf: 4.5, quality: 0.95 });
+  db.prepare(`UPDATE words SET difficulty_tier = 2, example_sentence = 'A badflagged test.', cloze_sentence = 'A ________ test.' WHERE id = ?`).run(badFlagged);
+  db.prepare(`UPDATE audio_assets SET flag_votes = 1 WHERE word_id = ?`).run(badFlagged);
+
+  const badColon = insertWord({ word: 'badcolon', priorRating: 1250, zipf: 4.5, quality: 0.95, definition: 'Ends with colon:' });
+  db.prepare(`UPDATE words SET difficulty_tier = 2, example_sentence = 'A badcolon test.', cloze_sentence = 'A ________ test.' WHERE id = ?`).run(badColon);
+
+  const badInflectCloze = insertWord({ word: 'badprove', priorRating: 1250, zipf: 4.5, quality: 0.95 });
+  db.prepare(`UPDATE words SET difficulty_tier = 2, example_sentence = 'It badproved to be true.', cloze_sentence = 'It ________ to be true.' WHERE id = ?`).run(badInflectCloze);
+
+  const badFormOf = insertWord({ word: 'badattended', priorRating: 1250, zipf: 4.5, quality: 0.95, definition: 'simple past and past participle of attend' });
+  db.prepare(`UPDATE words SET difficulty_tier = 2, example_sentence = 'She badattended the talk.', cloze_sentence = 'She ________ the talk.' WHERE id = ?`).run(badFormOf);
+
+  db.prepare(`DELETE FROM daily_challenges WHERE daily_date = '2099-02-02'`).run();
+  const ids = getDailyWordIds('2099-02-02');
+  assert.equal(ids.length, 15);
+  assert.equal(ids.includes(badFlagged), false);
+  assert.equal(ids.includes(badColon), false);
+  assert.equal(ids.includes(badInflectCloze), false);
+  assert.equal(ids.includes(badFormOf), false);
+});
+
 test('daily weighted scoring and share formatter mirror rung weights and voided flags', () => {
   const allRight = new Array(15).fill(true);
   assert.equal(computeDailyScore(allRight), 5000);

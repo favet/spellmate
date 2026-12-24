@@ -38,6 +38,22 @@ function seededRng(seedStr: string): () => number {
   };
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasExactClozeMatch(
+  headword: string,
+  exampleSentence: string | null | undefined,
+  clozeSentence: string | null | undefined,
+): boolean {
+  if (!clozeSentence || !clozeSentence.trim()) return false;
+  if (!exampleSentence || !exampleSentence.trim()) return true;
+  const hw = headword.trim().replace(/[\u2018\u2019]/g, "'");
+  const ex = exampleSentence.replace(/[\u2018\u2019]/g, "'");
+  return new RegExp(`\\b${escapeRegExp(hw)}\\b`, 'i').test(ex);
+}
+
 export function getDailyWordIds(dateStr = getTodayUtcDate()): number[] {
   const db = getDb();
   const cached = db
@@ -53,41 +69,76 @@ export function getDailyWordIds(dateStr = getTodayUtcDate()): number[] {
   const pickedIds: number[] = [];
   const used = new Set<number>();
 
+  type DailyCandRow = {
+    id: number;
+    headword: string;
+    eff_r: number;
+    is_common_misspelling: number;
+    definition: string | null;
+    example_sentence: string | null;
+    cloze_sentence: string | null;
+    accepted_variants_json: string;
+  };
+
   const queryBand = (
     tiers: number[],
     minZipf: number,
     minQual: number,
     excludeHyphens: boolean,
     preferCommon: boolean,
+    strict: boolean,
   ) => {
     const placeholders = tiers.map(() => '?').join(', ');
-    return db
+    const raw = db
       .prepare(
-        `SELECT w.id, ${EFFECTIVE_RATING_SQL} AS eff_r, w.is_common_misspelling
+        `SELECT w.id, w.headword, ${EFFECTIVE_RATING_SQL} AS eff_r, w.is_common_misspelling,
+                w.definition, w.example_sentence, w.cloze_sentence, w.accepted_variants_json
          FROM words w
          WHERE w.status = 'active'
            AND w.has_audio = 1
            AND w.normalized NOT LIKE '% %'
            ${excludeHyphens ? "AND w.normalized NOT LIKE '%-%'" : ''}
+           ${
+             strict
+               ? `AND w.word_form_type = 'stem'
+                  AND w.ipa_us IS NOT NULL AND w.ipa_us != ''
+                  AND w.cloze_sentence IS NOT NULL AND w.cloze_sentence != ''
+                  AND TRIM(w.definition) NOT LIKE '%:'
+                  AND EXISTS (
+                    SELECT 1 FROM audio_assets a
+                    WHERE a.word_id = w.id AND a.status = 'active' AND a.flag_votes = 0
+                  )`
+               : ''
+           }
            AND w.wordfreq_zipf >= ?
            AND w.quality_score >= ?
            AND w.difficulty_tier IN (${placeholders})
            AND (w.definition IS NOT NULL AND w.definition != '')
          ORDER BY ${preferCommon ? 'w.is_common_misspelling DESC,' : ''} w.id ASC`,
       )
-      .all(minZipf, minQual, ...tiers) as Array<{
-      id: number;
-      eff_r: number;
-      is_common_misspelling: number;
-    }>;
+      .all(minZipf, minQual, ...tiers) as DailyCandRow[];
+
+    if (!strict) return raw;
+    return raw.filter((r) => {
+      const variants = safeJsonParse<string[]>(r.accepted_variants_json, []);
+      if (!maskWordInText(r.headword, r.definition, variants)) return false;
+      if (!maskWordInText(r.headword, r.cloze_sentence, variants)) return false;
+      if (!hasExactClozeMatch(r.headword, r.example_sentence, r.cloze_sentence)) return false;
+      return true;
+    });
   };
 
   for (const band of DAILY_BANDS) {
-    let pool = queryBand(band.tiers, 2.0, 0.55, true, Boolean(band.preferCommonMisspelling)).filter(
+    let pool = queryBand(band.tiers, 2.0, 0.55, true, Boolean(band.preferCommonMisspelling), true).filter(
       (r) => !used.has(r.id),
     );
     if (pool.length < band.count) {
-      pool = queryBand(band.tiers, 1.8, 0.40, true, Boolean(band.preferCommonMisspelling)).filter(
+      pool = queryBand(band.tiers, 1.8, 0.40, true, Boolean(band.preferCommonMisspelling), true).filter(
+        (r) => !used.has(r.id),
+      );
+    }
+    if (pool.length < band.count) {
+      pool = queryBand(band.tiers, 2.0, 0.55, true, Boolean(band.preferCommonMisspelling), false).filter(
         (r) => !used.has(r.id),
       );
     }
@@ -273,9 +324,10 @@ export function toPromptDTO(params: {
   // Never fall back to raw example_sentence when cloze_sentence is null (those often contain
   // alternate spellings like "knaydl" for "knaidel", archaic quotes, or irregular forms like "thought").
   const acceptedVariants = safeJsonParse<string[]>(word.accepted_variants_json, []);
-  const contextSentence = word.cloze_sentence
-    ? maskWordInText(word.headword, word.cloze_sentence, acceptedVariants)
-    : null;
+  const contextSentence =
+    word.cloze_sentence && hasExactClozeMatch(word.headword, word.example_sentence, word.cloze_sentence)
+      ? maskWordInText(word.headword, word.cloze_sentence, acceptedVariants)
+      : null;
   const contextDefinition = maskWordInText(word.headword, word.definition, acceptedVariants);
 
   // Strict anti-spoiler: never include headword, origin, IPA, or pattern tags!
